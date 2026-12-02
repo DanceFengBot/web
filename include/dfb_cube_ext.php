@@ -23,30 +23,27 @@ if(!defined('DFB_STANDALONE')) {
 /**
  * 生成登录二维码。
  *
+ * 不传 ``id`` 调用 ``GetQrCode``：服务端会自动新建二维码会话，
+ * 返回的 ``ID`` 就是后续 ``/Dance/token`` 使用的 ``client_id``，
+ * 因此不再需要预配置客户端 ID。
+ *
  * @param string $account 当前账号标识（服务端注入）
  * @return array
  * @throws DfbError
  */
 function dfb_login_qr_start($account) {
-	$ids = dfb_client_ids();
-	if(!$ids) {
-		throw new DfbError('还没有配置可用的客户端 ID：请把 client_ids.json 放到 data/ 目录，或在 config.php 里填写 dfb_client_ids。', 500);
-	}
-	$clientId = $ids[mt_rand(0, count($ids) - 1)];
-
-	$resp = dfb_http_json('GET', DFB_CUBE_BASE.'/api/Common/GetQrCode?id='.rawurlencode($clientId), array(), null, 20);
+	$resp = dfb_http_json('GET', DFB_CUBE_BASE.'/api/Common/GetQrCode', array(), null, 20);
 	if($resp['status'] === 0) {
 		throw new DfbError(dfb_http_fail_message($resp), 502);
 	}
 	if($resp['status'] !== 200) {
 		throw new DfbError('二维码获取失败（HTTP '.intval($resp['status']).'），请稍后再试', 502);
 	}
-	$url = '';
-	if(is_array($resp['data']) && isset($resp['data']['QrcodeUrl'])) {
-		$url = trim((string)$resp['data']['QrcodeUrl']);
-	}
-	if($url === '') {
-		throw new DfbError('客户端 ID 响应解析失败，可能已失效，请更新 data/client_ids.json。', 502);
+	$data = is_array($resp['data']) ? $resp['data'] : array();
+	$url = isset($data['QrcodeUrl']) ? trim((string)$data['QrcodeUrl']) : '';
+	$clientId = isset($data['ID']) ? trim((string)$data['ID']) : '';
+	if($url === '' || $clientId === '') {
+		throw new DfbError('二维码响应解析失败，请稍后再试', 502);
 	}
 
 	$image = dfb_http('GET', $url, array(), null, 20);

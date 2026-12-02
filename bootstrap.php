@@ -20,8 +20,17 @@ define('DFB_STANDALONE', true);
 if(!defined('DFB_ROOT_DIR')) {
 	define('DFB_ROOT_DIR', __DIR__.'/');
 }
+
+/*
+ * 版本号唯一来源：升级时只改这一行。
+ *
+ * 以下位置都直接读取这个常量，不要另写死版本号：
+ *   - 页脚「Web 版本」与接口 /api.php?act=bootstrap 的 version 字段；
+ *   - template/index.htm 里静态资源的 ?v=（交给 index.php 替换 {$dfb_version}）；
+ *   - 接口缓存键、请求舞立方时使用的 User-Agent。
+ */
 if(!defined('DFB_VERSION')) {
-	define('DFB_VERSION', '2026.11.20');
+	define('DFB_VERSION', '2026.11.26');
 }
 
 /* 生产环境默认不回显错误：任何 Warning 混进 HTML / JSON 都会破坏页面 */

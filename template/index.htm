@@ -16,8 +16,8 @@ try {
 <meta name="description" content="舞小枫 · 舞立方助手：个人信息、战力分析、分数列表、机台查询与兑换码。">
 <title>{$dfb_title}</title>
 <link rel="icon" type="image/x-icon" href="{$dfb_static}favicon.ico">
-<link rel="stylesheet" type="text/css" href="{$dfb_static}style.css?v=2026.11.19">
-<link rel="stylesheet" type="text/css" href="{$dfb_static}standalone.css?v=2026.11.19">
+<link rel="stylesheet" type="text/css" href="{$dfb_static}style.css?v={$dfb_version}">
+<link rel="stylesheet" type="text/css" href="{$dfb_static}standalone.css?v={$dfb_version}">
 </head>
 <body>
 
@@ -91,8 +91,6 @@ try {
 <footer class="dfb-page-foot">
   <span>{$dfb_site_name} · 独立网页版</span>
   <span class="dfb-page-foot-sep">·</span>
-  <span>Web 版本 {$dfb_version}</span>
-  <span class="dfb-page-foot-sep">·</span>
   <span>数据来自舞立方官方接口</span>
 </footer>
 
@@ -105,7 +103,7 @@ try {
    不会破坏内联脚本。 */
 window.DFB = {$dfb_json};
 </script>
-<script type="text/javascript" charset="utf-8" src="{$dfb_static}app.js?v=2026.11.20"></script>
+<script type="text/javascript" charset="utf-8" src="{$dfb_static}app.js?v={$dfb_version}"></script>
 
 </body>
 </html>

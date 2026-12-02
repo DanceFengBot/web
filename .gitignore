@@ -4,6 +4,7 @@ data/*
 !data/.htaccess
 !data/index.html
 !data/admin.example.php
+!data/cover_overrides.example.json
 !data/changelog.json
 !data/README.txt
 

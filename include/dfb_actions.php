@@ -225,6 +225,36 @@ function dfb_action_map() {
 			'handler' => 'dfb_act_gain_code',
 		),
 
+		/* --- 创作者（谱师） --- */
+		'maker.info' => array(
+			'method'  => 'GET',
+			'feature' => 'data',
+			'query'   => array(),
+			'body'    => array(),
+			'handler' => 'dfb_act_maker_info',
+		),
+		'maker.music' => array(
+			'method'  => 'GET',
+			'feature' => 'data',
+			'query'   => array('page'),
+			'body'    => array(),
+			'handler' => 'dfb_act_maker_music',
+		),
+		'maker.code' => array(
+			'method'  => 'POST',
+			'feature' => 'data',
+			'query'   => array(),
+			'body'    => array('musicId', 'count'),
+			'handler' => 'dfb_act_maker_code',
+		),
+		'maker.family' => array(
+			'method'  => 'POST',
+			'feature' => 'data',
+			'query'   => array(),
+			'body'    => array(),
+			'handler' => 'dfb_act_maker_family',
+		),
+
 		/* --- Token --- */
 		'token.show' => array(
 			'method'  => 'GET',
@@ -955,6 +985,63 @@ function dfb_act_gain_code($input, $account) {
 }
 
 /* ======================================================================
+ * 四之二、创作者（谱师）
+ * ==================================================================== */
+
+/**
+ * 创作者信息。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_maker_info($input, $account) {
+	$token = dfb_require_token($account);
+	return dfb_fetch_maker_info($token);
+}
+
+/**
+ * 已发布的自制谱列表（分页）。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_maker_music($input, $account) {
+	$token = dfb_require_token($account);
+	$page = isset($input['page']) ? intval($input['page']) : 1;
+	return dfb_publish_music_page($token, $page, DFB_MAKER_PAGE_SIZE);
+}
+
+/**
+ * 为指定自制谱批量生成兑换码。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_maker_code($input, $account) {
+	$token = dfb_require_token($account);
+	return dfb_maker_generate_codes(
+		$token,
+		isset($input['musicId']) ? intval($input['musicId']) : 0,
+		isset($input['count']) ? intval($input['count']) : 1
+	);
+}
+
+/**
+ * 兑换码全家桶：所有已发布自制谱各生成一个兑换码。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_maker_family($input, $account) {
+	$token = dfb_require_token($account);
+	return dfb_maker_family($token);
+}
+
+/* ======================================================================
  * 五、Token 展示与刷新
  * ==================================================================== */
 
@@ -1234,23 +1321,18 @@ function dfb_act_admin_tokens_load($input, $account) {
 }
 
 /**
- * 刷新客户端 ID 列表（重新读取配置 / 内置列表）。
+ * 兼容旧版前端：客户端 ID 已不再需要（扫码登录使用动态会话 ID）。
  *
  * @param array  $input
  * @param string $account
  * @return array
  */
 function dfb_act_admin_update_ids($input, $account) {
-	$param = isset($input['param']) ? strtolower(trim((string)$input['param'])) : '';
-	if($param !== 'all' && $param !== 'id') {
-		return array('ok' => false, 'count' => 0, 'ids' => array(), 'message' => 'nope...');
-	}
-	$ids = dfb_client_ids();
 	return array(
 		'ok'      => true,
-		'count'   => count($ids),
-		'ids'     => $ids,
-		'message' => '已成功刷新 TokenID（共 '.count($ids).' 条）',
+		'count'   => 0,
+		'ids'     => array(),
+		'message' => '扫码登录已改为动态会话 ID，无需配置客户端 ID。',
 	);
 }
 

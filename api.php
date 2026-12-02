@@ -18,6 +18,7 @@
 require_once __DIR__.'/bootstrap.php';
 require_once __DIR__.'/include/dfb_cube.php';
 require_once __DIR__.'/include/dfb_cube_ext.php';
+require_once __DIR__.'/include/dfb_creator.php';
 require_once __DIR__.'/include/dfb_ratio_image.php';
 require_once __DIR__.'/include/dfb_level_image.php';
 require_once __DIR__.'/include/dfb_user_image.php';

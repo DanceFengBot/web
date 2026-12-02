@@ -382,26 +382,8 @@
   }
 
   /* ================================================================ 页面表 */
-  var TILE_DESC = {
-    '/login': '微信扫码或手机号验证，二选一',
-    '/user-info': '个人信息面板，也可查看他人',
-    '/ratio': 'B15/R15 · B30 · AP30 战力分析',
-    '/level-scores': '按等级查看成绩，每页 30 首',
-    '/team': '战队信息 / 成员列表',
-    '/messages': '留言、建议与反馈',
-    '/changelog': '版本更新记录',
-    '/closed': '站点维护中',
-    '/reply-item': '胜率 / 游玩次数 / 通过歌曲',
-    '/machine': '按地区查找附近的机台',
-    '/gain-code': '批量兑换自制谱兑换码',
-    '/token': '查看 Token、强制刷新',
-    '/token-admin': '后台管理：Token / 客户端 ID（需密码）',
-    '/perms': '查看当前浏览器身份与功能状态',
-    '/help': '功能与指令的对应关系'
-  };
 
   var ROUTES = {
-    '/': { title: '功能总览', desc: '舞立方助手「舞小枫」网页版，点选下方任一功能即可使用。', feature: null, mount: mountHome },
     '/login': { title: '账号登录', desc: '微信扫码或手机号 + 图形验证码 + 短信验证码，二选一即可绑定舞立方账号。', feature: 'login', mount: mountLogin },
     '/logout': { title: '退出登录', desc: '删除本账号保存的登录凭证。', feature: 'login', mount: mountLogout },
     '/user-info': { title: '个人信息', desc: '展示战力 / 积分 / 天梯段位 / 金币等数据，也可以查看他人。', feature: 'data', mount: mountUserInfo },
@@ -409,11 +391,11 @@
     '/level-scores': { title: '分数列表', desc: '按歌曲等级查看成绩列表，每页 30 首。', feature: 'data', mount: mountLevelScores },
     '/team': { title: '我的战队', desc: '查看当前账号所在战队的信息、战力与成员列表。', feature: 'data', mount: mountTeam },
     '/messages': { title: '留言板', desc: '在这里留下你的建议、反馈或想说的话。', feature: 'data', mount: mountMessages },
-    '/changelog': { title: '更新日志', desc: '查看舞小枫各版本的更新内容。', feature: 'data', mount: mountChangelog },
     '/closed': { title: '站点维护中', desc: '站点暂时关闭，仅保留公告、登录与退出。', feature: null, mount: mountSiteClosed },
     '/reply-item': { title: '数据统计', desc: '个人胜率、游玩次数、通过歌曲等统计数据（对应 myri）。', feature: 'data', mount: mountReplyItem },
     '/machine': { title: '查找机台', desc: '按地区查找附近的舞立方机台。', feature: 'query', mount: mountMachine },
     '/gain-code': { title: '兑换码', desc: '批量兑换自制谱兑换码（15 位字母数字）。', feature: 'query', mount: mountGainCode },
+    '/creator': { title: '创作者中心', desc: '创作者信息、已发布自制谱与兑换码生成（谱师功能）。', feature: 'data', mount: mountCreator },
     '/token': { title: '查看 / 刷新 Token', desc: '查看本账号或默认账号的 Token，也可以强制刷新。', feature: 'token', mount: mountToken },
     '/token-admin': { title: '后台管理', desc: '仅指定舞立方账号可见；首次进入需设置密码，之后需输入密码。', feature: 'admin', mount: mountTokenAdmin },
     '/perms': { title: '我的身份', desc: '查看当前浏览器身份、数据存储方式与功能状态。', feature: null, mount: mountPerms },
@@ -439,6 +421,12 @@
       ]
     },
     {
+      title: '创作者',
+      items: [
+        { route: '/creator', ico: '🎨', label: '创作者中心', feature: 'data' }
+      ]
+    },
+    {
       title: 'Token',
       items: [
         { route: '/token', ico: '🔑', label: '查看 / 刷新', feature: 'token' },
@@ -450,7 +438,6 @@
       items: [
         { route: '/perms', ico: '🛡️', label: '我的身份', feature: null },
         { route: '/messages', ico: '💬', label: '留言板', feature: 'data' },
-        { route: '/changelog', ico: '📝', label: '更新日志', feature: 'data' },
         { route: '/help', ico: '❓', label: '功能说明', feature: null }
       ]
     }
@@ -511,12 +498,8 @@
   }
 
   /* ------------------------------------------------------- 手机底部导航 */
-  function isMobileLayout() {
-    return !!(window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
-  }
-
   function defaultHomeRoute() {
-    return isMobileLayout() ? '/user-info' : '/';
+    return '/user-info';
   }
 
   function buildMobileNav() {
@@ -527,26 +510,19 @@
       nav.hidden = true;
       return;
     }
-    var candidates = [
-      { route: '/user-info', ico: '👤', label: '个人信息', feature: 'data' },
-      { route: '/ratio', ico: '📊', label: '战力分析', feature: 'data' },
-      { route: '/level-scores', ico: '🎵', label: '分数列表', feature: 'data' },
-      { route: '/team', ico: '🛡️', label: '我的战队', feature: 'data' },
-      { route: '/machine', ico: '🕹️', label: '查找机台', feature: 'query' },
-      { route: '/messages', ico: '💬', label: '留言板', feature: 'data' },
-      { route: '/gain-code', ico: '🎁', label: '兑换码', feature: 'query' },
-      { route: '/', ico: '⋯', label: '更多', feature: null }
-    ];
-    var items = candidates.filter(function (item) { return canUse(item.feature); });
+    var items = [];
+    visibleNav().forEach(function (group) {
+      group.items.forEach(function (item) { items.push(item); });
+    });
     if (!items.length) {
       nav.hidden = true;
       return;
     }
     nav.hidden = false;
     var activeRoute = currentRoute();
-    var known = {};
-    items.forEach(function (item) { known[item.route] = item; });
-    if (!known[activeRoute]) activeRoute = '/';
+    if (!items.some(function (item) { return item.route === activeRoute; })) {
+      activeRoute = items[0].route;
+    }
     items.forEach(function (item) {
       var btn = el('button', {
         class: 'dfb-mobile-nav-item' + (item.route === activeRoute ? ' active' : ''),
@@ -878,44 +854,6 @@
   }
 
   /* ================================================================== 页面 */
-  function mountHome(panel) {
-    var groups = visibleNav();
-    var tiles = [];
-    groups.forEach(function (group) {
-      group.items.forEach(function (item) {
-        tiles.push(item);
-      });
-    });
-
-    panel.appendChild(card('开始使用', '身份由浏览器自动分配，直接点选下面的功能即可。', [
-      tiles.length
-        ? el('div', { class: 'dfb-grid dfb-cols-3' }, tiles.map(function (item) {
-            return el('button', {
-              class: 'dfb-tile',
-              type: 'button',
-              onclick: function () { location.hash = '#' + item.route; }
-            }, [
-              el('span', { class: 'dfb-tile-ico', text: item.ico }),
-              el('span', { class: 'dfb-tile-body' }, [
-                el('strong', { text: item.label }),
-                el('span', { text: TILE_DESC[item.route] || '' })
-              ])
-            ]);
-          }))
-        : emptyBox('当前站点没有开放可用功能。')
-    ]));
-
-    var limited = Object.keys(PERMS).filter(function (key) { return !PERMS[key]; });
-    panel.appendChild(card('使用提示', null, [
-      el('div', { class: 'dfb-alert info', text:
-        '· 身份自动分配并保存在浏览器 Cookie 中，无需注册，也看不到他人的登录凭证。\n' +
-        '· 所有数据由本站直接向舞立方接口拉取，直接在页面上渲染，不生成图片。\n' +
-        '· 网页版不包含「加好友」相关功能。\n' +
-        (limited.length ? '· 当前未开放：' + limited.map(featureName).join('、') + '。' : '· 你当前可以使用本站的全部功能。')
-      })
-    ]));
-  }
-
   /* ------------------------------------------------------------ 账号登录（扫码 + 手机号 tab 整合） */
   function mountLogin(panel) {
     if (!LOGGED_IN) {
@@ -1318,6 +1256,24 @@
       result
     ]));
 
+    /* 个人信息下方：刷新信息 / 退出登录 */
+    panel.appendChild(card('账号操作', '刷新当前个人信息，或退出登录。', [
+      el('div', { class: 'dfb-actions' }, [
+        el('button', {
+          class: 'dfb-btn dfb-ghost',
+          type: 'button',
+          text: '刷新信息',
+          onclick: function () { load(targetInput.value.trim()); }
+        }),
+        el('button', {
+          class: 'dfb-btn dfb-danger',
+          type: 'button',
+          text: '退出登录',
+          onclick: doLogout
+        })
+      ])
+    ]));
+
     load('');
   }
 
@@ -1628,11 +1584,12 @@
             el('strong', { class: 'dfb-team-member-name', text: member.userName || ('用户 ' + member.userId) }),
             el('span', { class: 'dfb-team-role' + roleClass, text: member.memberTypeText || '成员' })
           ]),
-          el('div', {
-            class: 'dfb-team-member-meta',
-            text: 'ID ' + show(member.userId) + ' · 战力 ' + fmtInt(member.lvRatio) +
-              ' · 总贡献 ' + fmtInt(member.pointTotal) + ' · 本月 ' + fmtInt(member.pointMonth)
-          }),
+          el('div', { class: 'dfb-team-member-meta' }, [
+            el('span', { text: 'ID ' + show(member.userId) + ' · 战力 ' + fmtInt(member.lvRatio) + ' · ' }),
+            el('span', { text: '总贡献 ' + fmtInt(member.pointTotal) + ' · ' }),
+            /* 本月贡献来自 PointCurMonth，0 就显示 0，不再用总贡献顶替 */
+            el('span', { class: 'dfb-team-point-month', text: '本月贡献 ' + fmtInt(member.pointMonth) })
+          ]),
           el('div', {
             class: 'dfb-team-member-meta',
             text: '金币 ' + fmtInt(member.gold) + ' · 加入 ' + (member.addTime || '-') +
@@ -1646,23 +1603,24 @@
       currentSort = sortSelect.value || 'default';
       if (currentSort === 'default') currentOrder = 'desc';
       updateOrderButton();
-      load(1);
+      load();
     });
     orderBtn.addEventListener('click', function () {
       if (currentSort === 'default') return;
       currentOrder = currentOrder === 'asc' ? 'desc' : 'asc';
       updateOrderButton();
-      load(1);
+      load();
     });
     updateOrderButton();
 
-    function load(page) {
+    function load() {
       result.innerHTML = '';
       result.appendChild(emptyBox('正在读取战队信息…'));
       currentData = null;
       return withLoading(function () {
+        /* 成员一次取全量、不再分页；排序由后端在全量数据上完成 */
         return request('team.detail', {
-          params: { page: page || 1, sort: currentSort, order: currentOrder }
+          params: { sort: currentSort, order: currentOrder }
         });
       }, '正在读取战队信息…').then(function (data) {
         result.innerHTML = '';
@@ -1716,7 +1674,7 @@
             el('span', { class: 'dfb-team-me-role', text: me.memberTypeText || '成员' }),
             el('span', {
               text: '我的总贡献 ' + fmtInt(me.pointTotal) +
-                ' · 本月 ' + fmtInt(me.pointMonth) +
+                ' · 本月贡献 ' + fmtInt(me.pointMonth) +
                 ' · 战力 ' + fmtInt(me.lvRatio)
             })
           ]));
@@ -1725,10 +1683,10 @@
         result.appendChild(spacer(16));
         result.appendChild(sectionTitle(
           '成员列表',
-          '第 ' + data.page + ' / ' + (data.memberPages || 1) + ' 页 · 共 ' + show(team.currentMembers) + ' 人'
+          '共 ' + show(data.totalMembers || data.members.length || team.currentMembers) + ' 人（已全部显示）'
         ));
         if (!data.members.length) {
-          result.appendChild(emptyBox('这一页没有成员'));
+          result.appendChild(emptyBox('暂时没有成员'));
         } else {
           var list = el('div', { class: 'dfb-team-members' });
           data.members.forEach(function (member) {
@@ -1737,17 +1695,13 @@
           result.appendChild(list);
         }
         result.appendChild(spacer(14));
-        result.appendChild(pager(data.page, data.memberPages, function (next) {
-          load(next);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }));
       }).catch(function (error) {
         result.appendChild(alertBox('err', error.message));
         toast(error.message, 'err');
       });
     }
 
-    panel.appendChild(card('我的战队', '读取 mydc 个人信息中的 TeamID，再获取战队资料与成员列表。', [
+    panel.appendChild(card('我的战队', '读取 mydc 个人信息中的 TeamID，再获取战队资料与成员列表（全部成员一次显示）。', [
       el('div', { class: 'dfb-field-row' }, [
         field('成员排序', sortSelect),
         field('顺序', orderBtn)
@@ -1755,7 +1709,7 @@
       spacer(14),
       result
     ]));
-    load(1);
+    load();
   }
 
   /* -------------------------------------------------------------- 留言板 */
@@ -1846,51 +1800,6 @@
     load();
   }
 
-  /* -------------------------------------------------------------- 更新日志 */
-  function mountChangelog(panel) {
-    var result = el('div');
-
-    function load() {
-      result.innerHTML = '';
-      return withLoading(function () {
-        return request('changelog.list');
-      }, '正在读取更新日志…').then(function (data) {
-        var entries = data.entries || [];
-        if (!entries.length) {
-          result.appendChild(emptyBox('还没有更新记录。'));
-          return;
-        }
-        var timeline = el('div', { class: 'dfb-changelog' });
-        entries.forEach(function (entry) {
-          var content = el('div', { class: 'dfb-changelog-body' }, [
-            el('div', { class: 'dfb-changelog-head' }, [
-              el('strong', { text: entry.title || '版本更新' }),
-              el('span', { class: 'dfb-changelog-time', text: [entry.version, entry.date].filter(Boolean).join(' · ') })
-            ])
-          ]);
-          if (entry.items && entry.items.length) {
-            var ul = el('ul', { class: 'dfb-changelog-list' });
-            entry.items.forEach(function (line) {
-              ul.appendChild(el('li', { text: line }));
-            });
-            content.appendChild(ul);
-          }
-          timeline.appendChild(el('div', { class: 'dfb-changelog-item' }, [
-            el('span', { class: 'dfb-changelog-dot' }),
-            content
-          ]));
-        });
-        result.appendChild(timeline);
-      }).catch(function (error) {
-        result.appendChild(alertBox('err', error.message));
-        toast(error.message, 'err');
-      });
-    }
-
-    panel.appendChild(card('更新日志', '这里记录舞小枫 Web / App 的功能更新。', [result]));
-    load();
-  }
-
   /* -------------------------------------------------------------- 数据统计 */
   function mountReplyItem(panel) {
     var result = el('div');
@@ -1932,6 +1841,12 @@
     var result = el('div');
     var photosVisible = true;
     try { photosVisible = window.localStorage.getItem('dfb_machine_photos') !== '0'; } catch (e) {}
+    /* 评价表单的临时状态：待上传照片、当前展开的场地与详情容器。
+       本文件整体运行在 'use strict' 下，未声明的变量赋值会直接抛
+       ReferenceError（旧版漏了这三行，导致「查看评价 / 写评价」按钮一点就报错）。 */
+    var reviewImages = [];
+    var activeMachine = null;
+    var activeDetail = null;
     function excludeAction(item, direct) {
       var reason = window.prompt(direct ? '管理员直接排除，请填写理由（可留空）：' : '请填写排除理由（例如：已撤机 / 已倒闭）：', '');
       if (reason === null) return;
@@ -2381,6 +2296,270 @@
     ]));
   }
 
+  /* ---------------------------------------------------------------- 创作者 */
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast('已复制到剪贴板');
+      }, function () {
+        toast('复制失败，请手动选择文本', 'warn');
+      });
+      return;
+    }
+    toast('当前浏览器不支持自动复制，请手动选择文本', 'warn');
+  }
+
+  function codeTextarea(lines, rows) {
+    var area = el('textarea', {
+      class: 'dfb-textarea',
+      rows: String(rows || 6),
+      readonly: 'readonly',
+      spellcheck: 'false'
+    });
+    area.value = lines;
+    return area;
+  }
+
+  function mountCreator(panel) {
+    var infoBox = el('div');
+    var worksBox = el('div');
+    var codeBox = el('div');
+    var familyBox = el('div');
+
+    function creatorError(error) {
+      var message = error && error.message ? String(error.message) : '';
+      if (message.indexOf('未知的接口请求') !== -1) {
+        return '服务器 PHP 后端版本过旧，缺少创作者接口（maker.*），请更新 web/ 后端后再试';
+      }
+      return message || '请求失败';
+    }
+
+    var musicIdInput = el('input', {
+      type: 'number',
+      min: '1',
+      placeholder: '例如 14179',
+      autocomplete: 'off'
+    });
+    var countInput = el('input', {
+      type: 'number',
+      min: '1',
+      max: '50',
+      value: '1',
+      autocomplete: 'off'
+    });
+
+    function loadInfo() {
+      infoBox.innerHTML = '';
+      withLoading(function () {
+        return request('maker.info');
+      }, '正在读取创作者信息…').then(function (data) {
+        if (!data.isCreator) {
+          infoBox.appendChild(alertBox('warn',
+            '你好像还不是舞立方的创作者哦～\n在舞立方完成谱师认证并发布自制谱后，就能查看创作数据、生成兑换码啦。'));
+          infoBox.appendChild(spacer(10));
+        }
+        infoBox.appendChild(kvCard(data.isCreator ? '创作数据' : '账号信息', [
+          ['名称', data.userName || '-'],
+          ['舞立方 ID', data.userId],
+          ['创作者认证', data.isCreator ? '已开通' : '未开通'],
+          ['创作等级', 'Lv.' + show(data.makerGrade)],
+          ['创作经验', fmtInt(data.makerExp)],
+          ['创作金币', fmtInt(data.totalProfit)],
+          ['单曲价格上限', fmtInt(data.priceLimit)],
+          ['每日分享上限', fmtInt(data.shareTimesLimit)]
+        ]));
+      }).catch(function (error) {
+        var message = creatorError(error);
+        infoBox.appendChild(alertBox('err', message));
+        toast(message, 'err');
+      });
+    }
+
+    function loadWorks(page) {
+      worksBox.innerHTML = '';
+      withLoading(function () {
+        return request('maker.music', { params: { page: page } });
+      }, '正在读取自制谱…').then(function (data) {
+        var items = data.items || [];
+        if (!items.length) {
+          worksBox.appendChild(emptyBox(page > 1 ? '这一页没有更多作品了' : '你还没有发布过自制谱哦～'));
+          return;
+        }
+
+        var rows = items.map(function (item) {
+          var metaBits = ['ID ' + show(item.musicId)];
+          if (item.priceSale) metaBits.push(item.priceSale + ' 金币/天');
+          if (item.clicksRatio) metaBits.push('点播 ' + item.clicksRatio);
+          if (item.downloads) metaBits.push('下载 ' + fmtInt(item.downloads));
+          var tags = (item.tags || []).map(function (tag) {
+            return el('span', { class: 'dfb-tag', text: tag });
+          });
+
+          return el('div', {
+            class: 'dfb-kv-row',
+            style: 'display:flex;gap:12px;justify-content:space-between;align-items:center'
+          }, [
+            el('div', { style: 'min-width:0' }, [
+              el('div', { style: 'font-weight:600;word-break:break-all', text: item.name || ('#' + show(item.musicId)) }),
+              el('div', { class: 'dfb-meta', text: metaBits.join(' · ') }),
+              tags.length ? el('div', { style: 'display:flex;gap:6px;margin-top:4px;flex-wrap:wrap' }, tags) : null
+            ]),
+            el('button', {
+              class: 'dfb-btn dfb-ghost dfb-btn-sm',
+              type: 'button',
+              text: '生成 1 个',
+              onclick: function () {
+                musicIdInput.value = item.musicId;
+                countInput.value = '1';
+                generateCodes(item.musicId, 1);
+              }
+            })
+          ]);
+        });
+        worksBox.appendChild(el('div', { style: 'display:grid;gap:10px' }, rows));
+        worksBox.appendChild(spacer(10));
+        worksBox.appendChild(pager(data.page || page, data.totalPages || 1, loadWorks));
+        if (data.total) {
+          worksBox.appendChild(el('div', { class: 'dfb-meta', text: '共 ' + data.total + ' 首' }));
+        }
+      }).catch(function (error) {
+        var message = creatorError(error);
+        worksBox.appendChild(alertBox('err', message));
+        toast(message, 'err');
+      });
+    }
+
+    function generateCodes(musicId, count) {
+      musicId = parseInt(musicId, 10);
+      count = parseInt(count, 10);
+      if (!musicId || musicId <= 0) {
+        toast('请填写正确的歌曲 ID', 'warn');
+        return;
+      }
+      if (!count || count < 1) count = 1;
+      if (count > 50) {
+        count = 50;
+        toast('一次最多生成 50 个，已按 50 处理', 'warn');
+      }
+      musicIdInput.value = musicId;
+      countInput.value = count;
+      codeBox.innerHTML = '';
+      withLoading(function () {
+        return request('maker.code', { method: 'POST', body: { musicId: musicId, count: count } });
+      }, '正在生成兑换码…').then(function (data) {
+        codeBox.appendChild(alertBox(data.failed ? 'warn' : 'ok', data.message || '兑换码生成完成'));
+        codeBox.appendChild(spacer(10));
+        var joined = data.codes.join('\n');
+        codeBox.appendChild(card('兑换码（' + data.codes.length + ' 个）', '每行一个，仅可使用一次，请勿公开分享。', [
+          codeTextarea(joined, Math.min(10, Math.max(3, data.codes.length))),
+          el('div', { class: 'dfb-actions', style: 'margin-top:10px' }, [
+            el('button', {
+              class: 'dfb-btn dfb-ghost',
+              type: 'button',
+              text: '复制全部',
+              onclick: function () { copyText(joined); }
+            })
+          ])
+        ]));
+      }).catch(function (error) {
+        var message = creatorError(error);
+        codeBox.appendChild(alertBox('err', message));
+        toast(message, 'err');
+      });
+    }
+
+    function generateFamily() {
+      familyBox.innerHTML = '';
+      withLoading(function () {
+        return request('maker.family', { method: 'POST', body: {} });
+      }, '正在生成全家桶，作品多时可能需要一会儿…').then(function (data) {
+        var items = data.items || [];
+        if (!items.length) {
+          familyBox.appendChild(emptyBox(data.failed ? '生成失败，请稍后重试' : '你还没有发布过自制谱哦～'));
+          if (data.failed) {
+            familyBox.appendChild(alertBox('warn', '有 ' + data.failed + ' 首生成失败'));
+          }
+          return;
+        }
+        if (data.limited) {
+          familyBox.appendChild(alertBox('info', '作品较多，本次只处理了前 30 首。'));
+          familyBox.appendChild(spacer(10));
+        }
+        var blocks = items.map(function (item) {
+          return show(item.musicId) + '  ' + (item.name || '') + '\n' + item.code;
+        });
+        var joined = blocks.join('\n\n');
+        familyBox.appendChild(alertBox(data.failed ? 'warn' : 'ok', data.message || '兑换码全家桶生成完成'));
+        familyBox.appendChild(spacer(10));
+        familyBox.appendChild(card('全家桶兑换码（' + items.length + ' 首）', '每首一个兑换码，仅可使用一次，请勿公开分享。', [
+          codeTextarea(joined, Math.min(14, Math.max(4, items.length * 2))),
+          el('div', { class: 'dfb-actions', style: 'margin-top:10px' }, [
+            el('button', {
+              class: 'dfb-btn dfb-ghost',
+              type: 'button',
+              text: '复制全部',
+              onclick: function () { copyText(joined); }
+            })
+          ])
+        ]));
+      }).catch(function (error) {
+        var message = creatorError(error);
+        familyBox.appendChild(alertBox('err', message));
+        toast(message, 'err');
+      });
+    }
+
+    panel.appendChild(card('创作者信息', '创作等级 / 创作经验 / 创作金币；未开通创作者时会提示。', [
+      el('div', { class: 'dfb-actions' }, [
+        el('button', { class: 'dfb-btn', type: 'button', text: '读取创作者信息', onclick: loadInfo })
+      ]),
+      spacer(12),
+      infoBox
+    ]));
+
+    panel.appendChild(card('我的自制谱', '自己发布的自制谱列表，可直接为某一首生成兑换码。', [
+      el('div', { class: 'dfb-actions' }, [
+        el('button', {
+          class: 'dfb-btn dfb-ghost',
+          type: 'button',
+          text: '加载作品列表',
+          onclick: function () { loadWorks(1); }
+        })
+      ]),
+      spacer(12),
+      worksBox
+    ]));
+
+    panel.appendChild(card('批量生成兑换码', '为自己发布的谱面生成 1~50 个兑换码。', [
+      el('div', { class: 'dfb-field-row' }, [
+        field('歌曲 ID', musicIdInput),
+        field('数量（1~50）', countInput)
+      ]),
+      spacer(10),
+      el('div', { class: 'dfb-actions' }, [
+        el('button', {
+          class: 'dfb-btn',
+          type: 'button',
+          text: '生成兑换码',
+          onclick: function () { generateCodes(musicIdInput.value, countInput.value); }
+        })
+      ]),
+      spacer(14),
+      codeBox
+    ]));
+
+    panel.appendChild(card('兑换码全家桶', '为所有已发布自制谱各生成 1 个兑换码（最多 30 首）。', [
+      el('div', { class: 'dfb-actions' }, [
+        el('button', { class: 'dfb-btn dfb-ghost', type: 'button', text: '生成全家桶', onclick: generateFamily })
+      ]),
+      spacer(14),
+      familyBox
+    ]));
+
+    loadInfo();
+    loadWorks(1);
+  }
+
   /* ------------------------------------------------------------ Token 查看 */
   function mountToken(panel) {
     var result = el('div');
@@ -2503,7 +2682,7 @@
       status.innerHTML = '';
       status.appendChild(alertBox('info',
         '当前账号：舞立方 ID ' + show(admin.userId) + '\n' +
-        '后台管理包含：Token 管理、客户端 ID 管理\n' +
+        '后台管理包含：Token 管理、站点开关、公告、默认 Token 等\n' +
         '通过密码后 ' + adminMinutes(admin.ttl) + '内有效，可随时点「锁定后台」退出。'));
       if (setupMode) {
         status.appendChild(spacer(10));
@@ -2602,7 +2781,6 @@
     var newPwdInput = el('input', { type: 'password', placeholder: '新密码', autocomplete: 'new-password' });
     var confirmPwdInput = el('input', { type: 'password', placeholder: '再次输入新密码', autocomplete: 'new-password' });
     var pwdResult = el('div');
-    var idResult = el('div');
     var result = el('div');
     var annContent = el('textarea', { placeholder: '公告内容，支持换行；只按纯文本显示。' });
     var annCloseable = el('select');
@@ -2769,22 +2947,6 @@
       });
     }
 
-    function refreshClientIds() {
-      idResult.innerHTML = '';
-      withLoading(function () {
-        return request('admin.update.ids', { method: 'POST', body: { param: 'id' } });
-      }, '正在读取客户端 ID…').then(function (data) {
-        idResult.appendChild(alertBox(data.ok === false ? 'warn' : 'ok', data.message || '操作完成'));
-        var ids = data.ids || [];
-        if (ids.length) {
-          idResult.appendChild(spacer(10));
-          idResult.appendChild(el('pre', { class: 'dfb-mono', text: ids.join('\n') }));
-        }
-      }).catch(function (error) {
-        handleAdminError(error, idResult);
-      });
-    }
-
     function showDefaultToken() {
       result.innerHTML = '';
       withLoading(function () {
@@ -2896,14 +3058,6 @@
       ]),
       spacer(12),
       annResult
-    ]));
-
-    panel.appendChild(card('客户端 ID 管理', '用于微信扫码登录。来源：config.php 的 dfb_client_ids，或 data/client_ids.json / .txt。', [
-      el('div', { class: 'dfb-actions' }, [
-        el('button', { class: 'dfb-btn', type: 'button', text: '刷新 / 读取客户端 ID', onclick: refreshClientIds })
-      ]),
-      spacer(14),
-      idResult
     ]));
 
     panel.appendChild(card('凭证存储与默认 Token', '凭证保存在本站 data 目录，每次登录即时写入。', [
@@ -3043,9 +3197,18 @@
   /* ================================================================= 路由 */
   function currentRoute() {
     var hash = location.hash.replace(/^#/, '');
-    if (!hash) return '/';
+    if (!hash || hash === '/') return '/user-info';
     if (hash.charAt(0) !== '/') hash = '/' + hash;
-    return Object.prototype.hasOwnProperty.call(ROUTES, hash) ? hash : '/';
+    return Object.prototype.hasOwnProperty.call(ROUTES, hash) ? hash : '/user-info';
+  }
+
+  /* 每个功能页最下方统一显示版本号 */
+  function appendVersionFoot(panel) {
+    panel.appendChild(el('div', {
+      class: 'dfb-page-version',
+      style: 'margin:26px 0 4px;text-align:center;font-size:12px;color:#9aa0a6',
+      text: 'Web 版本 ' + (CFG.version || '-')
+    }));
   }
 
   function mountDenied(panel, route) {
@@ -3103,7 +3266,7 @@
       route = '/closed';
     }
 
-    var config = ROUTES[route] || ROUTES['/'];
+    var config = ROUTES[route] || ROUTES['/user-info'];
 
     var titleNode = $('#dfbPageTitle');
     var descNode = $('#dfbPageDesc');
@@ -3123,11 +3286,13 @@
     /* 被封禁的用户：无论访问哪个路由，都只显示封禁提示 */
     if (CFG.banned) {
       mountBanned(panel);
+      appendVersionFoot(panel);
       return;
     }
 
     if (config.feature && !canUse(config.feature)) {
       mountDenied(panel, route);
+      appendVersionFoot(panel);
       return;
     }
     try {
@@ -3135,6 +3300,7 @@
     } catch (error) {
       panel.appendChild(alertBox('err', '页面渲染失败：' + error.message));
     }
+    appendVersionFoot(panel);
     if (window.DFB_I18N) {
       window.DFB_I18N.translateDom(panel);
       setTimeout(function () { window.DFB_I18N.translateDom(panel); }, 0);
@@ -3149,12 +3315,10 @@
     forceHideLoading();
     initTheme();
 
-    /* 手机开屏默认进入个人信息；桌面仍保留功能总览 */
-    if (isMobileLayout()) {
-      var initialHash = (location.hash || '').replace(/^#/, '');
-      if (!initialHash || initialHash === '/') {
-        try { history.replaceState(null, '', '#/user-info'); } catch (e) { location.hash = '#/user-info'; }
-      }
+    /* 开屏默认进入个人信息（「功能总览 / 更多」页已移除） */
+    var initialHash = (location.hash || '').replace(/^#/, '');
+    if (!initialHash || initialHash === '/') {
+      try { history.replaceState(null, '', '#/user-info'); } catch (e) { location.hash = '#/user-info'; }
     }
 
     var nameNode = $('#dfbUserName');

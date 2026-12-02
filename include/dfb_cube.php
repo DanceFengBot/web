@@ -633,6 +633,69 @@ function dfb_songs_payload($rows, $lvRatio) {
  * 四、封面索引（缓存 7 天）
  * ==================================================================== */
 
+/*
+ * 封面索引仓库地址。
+ *
+ * raw.githubusercontent.com 在部分网络（尤其是国内）不可达，所以实际下载时
+ * 先试 raw，再回落到 api.github.com 的 Contents API（返回 base64 的 content）。
+ * 需要换镜像时，可以在 config.php 之前/测试脚本里预先定义这两个常量。
+ */
+if(!defined('DFB_COVER_RAW_BASE')) {
+	define('DFB_COVER_RAW_BASE', 'https://raw.githubusercontent.com/DanceFengBot/dfb-miscellaneous/main/');
+}
+if(!defined('DFB_COVER_API_BASE')) {
+	define('DFB_COVER_API_BASE', 'https://api.github.com/repos/DanceFengBot/dfb-miscellaneous/contents/');
+}
+
+/**
+ * 解析 GitHub Contents API 的响应，取出文件正文。
+ *
+ * @param string $body
+ * @return string 失败时返回空串
+ */
+function dfb_cover_decode_contents($body) {
+	$data = json_decode((string)$body, true);
+	if(!is_array($data) || !isset($data['content'])) {
+		return '';
+	}
+	$encoded = str_replace(array("\n", "\r", ' '), '', (string)$data['content']);
+	if($encoded === '') {
+		return '';
+	}
+	$decoded = base64_decode($encoded, true);
+	return is_string($decoded) ? $decoded : '';
+}
+
+/**
+ * 下载一份封面索引文件。
+ *
+ * 两条通路：
+ *   1. raw.githubusercontent.com（快，但部分网络不可达）；
+ *   2. api.github.com Contents API（base64 正文，两个索引都 < 1MB）。
+ *
+ * @param string $path 仓库内路径，例如 DanceCubeCover/Official/CoverData.json
+ * @return string 文件正文；两条通路都失败时返回空串
+ */
+function dfb_cover_fetch_document($path) {
+	$resp = dfb_http('GET', DFB_COVER_RAW_BASE.$path, array(), null, 12);
+	if($resp['status'] === 200) {
+		$body = trim($resp['body']);
+		/* raw 也可能返回运营商的错误页 / 门户页面，能解析成 JSON 才算成功 */
+		if($body !== '' && is_array(json_decode($body, true))) {
+			return $resp['body'];
+		}
+	}
+
+	$resp = dfb_http('GET', DFB_COVER_API_BASE.$path.'?ref=main', array(
+		'Accept: application/vnd.github+json',
+		'User-Agent: DanceFengBot-Web/'.(defined('DFB_VERSION') ? DFB_VERSION : 'unknown'),
+	), null, 12);
+	if($resp['status'] !== 200 || trim($resp['body']) === '') {
+		return '';
+	}
+	return dfb_cover_decode_contents($resp['body']);
+}
+
 /**
  * 下载官谱 / 非官谱封面索引。
  *
@@ -641,22 +704,22 @@ function dfb_songs_payload($rows, $lvRatio) {
 function dfb_fetch_cover_index() {
 	$sources = array(
 		'official' => array(
-			'url' => 'https://raw.githubusercontent.com/DanceFengBot/dfb-miscellaneous/main/DanceCubeCover/Official/CoverData.json',
-			'key' => 'CoverURL',
+			'path' => 'DanceCubeCover/Official/CoverData.json',
+			'key'  => 'CoverURL',
 		),
 		'custom'   => array(
-			'url' => 'https://raw.githubusercontent.com/DanceFengBot/dfb-miscellaneous/main/DanceCubeCover/Custom/CoverData.json',
-			'key' => 'PicPath',
+			'path' => 'DanceCubeCover/Custom/CoverData.json',
+			'key'  => 'PicPath',
 		),
 	);
 	$result = array('updated' => time(), 'official' => array(), 'custom' => array());
 	$ok = 0;
 	foreach($sources as $kind => $source) {
-		$resp = dfb_http('GET', $source['url'], array(), null, 25);
-		if($resp['status'] !== 200 || $resp['body'] === '') {
+		$body = dfb_cover_fetch_document($source['path']);
+		if($body === '') {
 			continue;
 		}
-		$arr = json_decode($resp['body'], true);
+		$arr = json_decode($body, true);
 		if(!is_array($arr)) {
 			continue;
 		}
@@ -701,11 +764,18 @@ function dfb_cover_index() {
 		}
 	}
 	$fresh = $cached && isset($cached['updated']) && intval($cached['updated']) + 7 * 86400 > time();
-	if(!$fresh) {
+	/* 两条网络通路都失败时不要每个请求都重试：失败后 10 分钟内直接使用旧数据 / 空索引 */
+	$failedRecently = $cached && !empty($cached['retry_at']) && intval($cached['retry_at']) > time();
+	if(!$fresh && !$failedRecently) {
 		$fetched = dfb_fetch_cover_index();
 		if(is_array($fetched)) {
 			@file_put_contents($path, "<?php exit; ?>\n".dfb_json_pretty($fetched), LOCK_EX);
 			$cached = $fetched;
+		} else {
+			$marker = is_array($cached) ? $cached : array('official' => array(), 'custom' => array());
+			$marker['retry_at'] = time() + 600;
+			@file_put_contents($path, "<?php exit; ?>\n".dfb_json_pretty($marker), LOCK_EX);
+			$cached = $marker;
 		}
 	}
 	if(!is_array($cached)) {
@@ -722,14 +792,62 @@ function dfb_cover_index() {
 }
 
 /**
+ * 本地封面补充表（data/cover_overrides.json）。
+ *
+ * 社区索引每月才更新一次，新曲上线的空窗期里可以在这里手填封面地址：
+ *
+ *   {"23686": "https://asset-music.oss-cn-shanghai.aliyuncs.com/dancecube/xxx.jpg"}
+ *
+ * 这张表优先级最高，且不写进 data/covers.php，因此 7 天刷新不会覆盖它。
+ *
+ * @return array MusicID => 封面地址
+ */
+function dfb_cover_overrides() {
+	static $map = null;
+	if($map !== null) {
+		return $map;
+	}
+	$map = array();
+	$path = dfb_data_dir().'cover_overrides.json';
+	if(!is_file($path)) {
+		return $map;
+	}
+	$raw = @file_get_contents($path);
+	if(!is_string($raw) || trim($raw) === '') {
+		return $map;
+	}
+	$data = json_decode($raw, true);
+	if(!is_array($data)) {
+		return $map;
+	}
+	foreach($data as $key => $url) {
+		if(!is_scalar($url)) {
+			continue;
+		}
+		$id = intval($key);
+		$url = trim((string)$url);
+		if($id > 0 && $url !== '') {
+			$map[(string)$id] = $url;
+		}
+	}
+	return $map;
+}
+
+/**
  * 歌曲封面地址（取不到时返回空串，前端显示占位图）。
+ *
+ * 查找顺序：本地补充表 → 官谱索引 → 非官谱索引。
  *
  * @param int $musicId
  * @return string
  */
 function dfb_cover_url($musicId) {
-	$index = dfb_cover_index();
 	$key = (string)intval($musicId);
+	$overrides = dfb_cover_overrides();
+	if(isset($overrides[$key])) {
+		return $overrides[$key];
+	}
+	$index = dfb_cover_index();
 	if(isset($index['official'][$key])) {
 		return $index['official'][$key];
 	}
@@ -1264,6 +1382,10 @@ function dfb_parse_team_member($data) {
 		'addTime'        => dfb_team_text(isset($data['AddTime']) ? $data['AddTime'] : ''),
 		'pointTotal'     => isset($data['PointTotal']) ? intval($data['PointTotal']) : 0,
 		'pointMonth'     => isset($data['PointCurMonth']) ? intval($data['PointCurMonth']) : 0,
+		/* 字段是否真的来自接口：0 是合法值（本月没有贡献），
+		   不能把「值为 0」当成「接口没给」再去用总贡献填补。 */
+		'hasPointTotal'  => array_key_exists('PointTotal', $data),
+		'hasPointMonth'  => array_key_exists('PointCurMonth', $data),
 		'goldTotal'      => isset($data['GoldTotal']) ? intval($data['GoldTotal']) : 0,
 		'goldMonth'      => isset($data['GoldCurMonth']) ? intval($data['GoldCurMonth']) : 0,
 		'gold'           => isset($data['Gold']) ? intval($data['Gold']) : 0,
@@ -1342,27 +1464,26 @@ function dfb_parse_team_members($data) {
 }
 
 /**
- * 查询当前账号的战队详情（战队信息 + 当前页成员）。
+ * 查询当前账号的战队详情（战队信息 + 全部成员）。
  *
- * 战队 ID 来自 mydc 个人信息的 TeamID；每页 30 人。
+ * 战队 ID 来自 mydc 个人信息的 TeamID。
+ * 成员一次取全量、不再分页：排序必须作用在全量数据上，
+ * 否则「按本月贡献排序」只会重排当前页，跨页顺序会错乱。
  *
  * @param string $account
  * @param array  $token
- * @param int    $page
+ * @param int    $page    兼容旧调用方，已忽略
+ * @param string $sort    default / month / total / join / ratio / gold
+ * @param string $order   asc / desc
  * @return array
  */
-function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'desc') {
-	$page = intval($page);
-	if($page < 1) {
-		$page = 1;
-	}
-	if($page > 1000) {
-		$page = 1000;
-	}
-	$pageSize = 30;
+function dfb_data_team($account, $token, $page = 1, $sort = 'default', $order = 'desc') {
 	$allowedSorts = array('default', 'month', 'total', 'join', 'ratio', 'gold');
 	$sort = in_array($sort, $allowedSorts, true) ? $sort : 'default';
 	$order = strtolower((string)$order) === 'asc' ? 'asc' : 'desc';
+	/* 上游会忽略 pageSize 直接返回全部成员；这里给一个足够大的值兜底，
+	   万一日后上游开始按 pageSize 截断，也不会只拿到 30 人。 */
+	$fetchSize = 1000;
 
 	$profile = dfb_fetch_self_profile($token);
 	$teamId = isset($profile['teamId']) ? intval($profile['teamId']) : 0;
@@ -1378,8 +1499,9 @@ function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'des
 			'me'           => null,
 			'members'      => array(),
 			'page'         => 1,
-			'pageSize'     => $pageSize,
+			'pageSize'     => 0,
 			'memberPages'  => 0,
+			'totalMembers' => 0,
 			'sort'         => $sort,
 			'order'        => $order,
 			'hasMore'      => false,
@@ -1397,8 +1519,8 @@ function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'des
 		'members' => array(
 			'method'  => 'GET',
 			'url'     => $base.'/api/Team/GetTeamMemberList?teamid='.$teamId
-				.'&orderby=0&ordertype=0&pageSize='.$pageSize
-				.'&getTotalCount=true&pageIndex='.$page,
+				.'&orderby=0&ordertype=0&pageSize='.$fetchSize
+				.'&getTotalCount=true&pageIndex=1',
 			'headers' => $headers,
 		),
 	));
@@ -1412,27 +1534,20 @@ function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'des
 		$members = dfb_parse_team_members($responses['members']['data']);
 	}
 
-	/* 成员列表接口偶尔不返回当前账号的 PointCurMonth，
-	   但 TeamInfo.UserInfo 里有真实值；合并进当前账号那一行。 */
+	/* 当前账号那一行：只有当接口确实没返回 PointCurMonth / PointTotal 时，
+	   才用 TeamInfo.UserInfo 里的值补齐。字段存在但为 0 表示本月确实没有
+	   贡献，必须原样保留——旧逻辑用总贡献顶替，才会出现
+	   「本月贡献 = 总贡献」这种假数据。 */
 	$me = $team && isset($team['me']) ? $team['me'] : null;
-	$currentMonth = date('Y-m');
-	foreach($members as $idx => $member) {
-		/* 本月入队的成员，入队前不可能有战队贡献，
-		   此时月贡献 = 总贡献；接口未回填时据此补齐。 */
-		if(intval($member['pointMonth']) <= 0 && intval($member['pointTotal']) > 0
-			&& substr((string)$member['addTime'], 0, 7) === $currentMonth) {
-			$members[$idx]['pointMonth'] = intval($member['pointTotal']);
-		}
-	}
 	if($me && !empty($me['userId'])) {
 		foreach($members as $idx => $member) {
 			if(intval($member['userId']) !== intval($me['userId'])) {
 				continue;
 			}
-			if(intval($member['pointMonth']) <= 0 && intval($me['pointMonth']) > 0) {
+			if(empty($member['hasPointMonth']) && !empty($me['hasPointMonth'])) {
 				$members[$idx]['pointMonth'] = intval($me['pointMonth']);
 			}
-			if(intval($member['pointTotal']) <= 0 && intval($me['pointTotal']) > 0) {
+			if(empty($member['hasPointTotal']) && !empty($me['hasPointTotal'])) {
 				$members[$idx]['pointTotal'] = intval($me['pointTotal']);
 			}
 			if(intval($member['lvRatio']) <= 0 && intval($me['lvRatio']) > 0) {
@@ -1442,29 +1557,34 @@ function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'des
 		}
 	}
 
-	$memberPages = 0;
-	if($team && intval($team['currentMembers']) > 0) {
-		$memberPages = intval(ceil(intval($team['currentMembers']) / $pageSize));
+	/* hasPointMonth / hasPointTotal 只是解析时的辅助标记，不对外暴露 */
+	foreach($members as $idx => $member) {
+		unset($members[$idx]['hasPointMonth'], $members[$idx]['hasPointTotal']);
+	}
+	if($me) {
+		unset($me['hasPointMonth'], $me['hasPointTotal']);
+		if($team) {
+			$team['me'] = $me;
+		}
 	}
 
-	/* 上游 GetTeamMemberList 当前会忽略 pageSize、一次返回全部成员；
-	   这里按 30 人本地分页，避免前端每页渲染 700+ 行。 */
-	$allMemberCount = count($members);
-	if($allMemberCount > $pageSize) {
-		$members = array_slice($members, ($page - 1) * $pageSize, $pageSize);
-	}
-	if($memberPages <= 0 && $allMemberCount > 0) {
-		$memberPages = intval(ceil($allMemberCount / $pageSize));
-	}
+	$totalMembers = count($members);
 
-	/* 排序必须在分页前完成，保证跨页顺序连续 */
-	if($sort !== 'default' && $allMemberCount > 1) {
+	/* 排序在全量成员上完成（不再先分页再排序）。
+	   同值时只用 userId 做稳定次级排序：旧逻辑在「按本月排序」时会改用
+	   总贡献兜底，而大部分成员本月贡献都是 0，结果排出来和
+	   「按总贡献排序」完全一样，看起来就像月贡献丢了。 */
+	if($sort !== 'default' && $totalMembers > 1) {
 		usort($members, function ($a, $b) use ($sort, $order) {
 			if($sort === 'join') {
 				$va = strtotime($a['addTime']);
 				$vb = strtotime($b['addTime']);
-				if($va === false) $va = 0;
-				if($vb === false) $vb = 0;
+				if($va === false) {
+					$va = 0;
+				}
+				if($vb === false) {
+					$vb = 0;
+				}
 			} elseif($sort === 'month') {
 				$va = intval($a['pointMonth']);
 				$vb = intval($b['pointMonth']);
@@ -1475,18 +1595,17 @@ function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'des
 				$va = intval($a['lvRatio']);
 				$vb = intval($b['lvRatio']);
 			} else {
-				$va = intval($a['goldTotal']);
-				$vb = intval($b['goldTotal']);
+				/* GoldTotal 恒为 0，按金币排序要用当前金币 Gold */
+				$va = intval($a['gold']);
+				$vb = intval($b['gold']);
 			}
 			if($va == $vb) {
-				/* 月贡献字段可能整队都是 0（上游未回填），用总贡献做稳定的次级排序 */
-				if($sort === 'month') {
-					$va = intval($a['pointTotal']);
-					$vb = intval($b['pointTotal']);
+				$ia = intval($a['userId']);
+				$ib = intval($b['userId']);
+				if($ia === $ib) {
+					return 0;
 				}
-				if($va == $vb) {
-					return intval($a['userId']) < intval($b['userId']) ? -1 : 1;
-				}
+				return $ia < $ib ? -1 : 1;
 			}
 			$cmp = ($va < $vb) ? -1 : 1;
 			return $order === 'asc' ? $cmp : -$cmp;
@@ -1494,19 +1613,20 @@ function dfb_data_team($account, $token, $page, $sort = 'default', $order = 'des
 	}
 
 	return array(
-		'ok'          => $team ? true : false,
-		'hasTeam'     => $team ? true : false,
-		'teamId'      => $teamId,
-		'teamName'    => $team ? $team['name'] : $teamName,
-		'team'        => $team,
-		'me'          => $team && isset($team['me']) ? $team['me'] : null,
-		'members'     => $members,
-		'page'        => $page,
-		'pageSize'    => $pageSize,
-		'memberPages' => $memberPages,
-		'sort'        => $sort,
-		'order'       => $order,
-		'hasMore'     => $memberPages > 0 ? $page < $memberPages : count($members) >= $pageSize,
-		'message'     => $team ? '' : '战队信息读取失败，请稍后重试。',
+		'ok'           => $team ? true : false,
+		'hasTeam'      => $team ? true : false,
+		'teamId'       => $teamId,
+		'teamName'     => $team ? $team['name'] : $teamName,
+		'team'         => $team,
+		'me'           => $me,
+		'members'      => $members,
+		'totalMembers' => $totalMembers,
+		'page'         => 1,
+		'pageSize'     => $totalMembers,
+		'memberPages'  => $totalMembers > 0 ? 1 : 0,
+		'sort'         => $sort,
+		'order'        => $order,
+		'hasMore'      => false,
+		'message'      => $team ? '' : '战队信息读取失败，请稍后重试。',
 	);
 }

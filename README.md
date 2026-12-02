@@ -167,7 +167,7 @@ web/
 'dfb_gaode_key'  => '',
 'cors_origin'    => '',
 'admin_enabled'  => true,
-'admin_user_ids' => '',
+'admin_user_ids' => '',   // 必填，留空则后台管理不开启
 ```
 
 ### 3.3 创建数据目录
@@ -183,6 +183,10 @@ https://your-domain/
 ```
 
 ### 3.5 进入后台
+
+> `admin_user_ids` 是**必填项**。留空时即使 `admin_enabled` 为 `true`，
+> 后台管理也不会开启：页面不出现「后台管理」入口，接口层也会拒绝所有
+> `admin.*` 操作。
 
 1. 用 `admin_user_ids` 中配置的舞立方账号登录；
 2. 打开「后台管理」；
@@ -247,8 +251,8 @@ App（非 H5）不受浏览器 CORS 限制，不需要配置。
 
 | 配置 | 说明 | 默认 |
 | --- | --- | --- |
-| `admin_enabled` | 是否开放后台管理 | `true` |
-| `admin_user_ids` | 允许进入后台的舞立方 ID，逗号 / 空格分隔或数组 | 空 |
+| `admin_enabled` | 是否开放后台管理（还需填写 `admin_user_ids`） | `true` |
+| `admin_user_ids` | **必填**：允许进入后台的舞立方 ID，逗号 / 空格分隔或数组；留空时后台管理不会开启 | 空 |
 | `admin_password_min_length` | 后台密码最小长度 | `8` |
 | `admin_unlock_ttl` | 解锁保持秒数 | `1800` |
 | `admin_max_attempts` | 连续错误次数 | `5` |
@@ -271,8 +275,9 @@ data/admin.php
 web/
 ├── index.php                     Web 页面入口
 ├── api.php                       JSON / PNG 接口入口
-├── bootstrap.php                 启动、常量、配置、FORMHASH
+├── bootstrap.php                 启动、常量、配置、FORMHASH（DFB_VERSION 唯一来源）
 ├── config.php                    站点配置
+├── router.php                    PHP 内置服务器路由（拦截 data/ 等敏感路径）
 ├── app-update.json               App 版本 / 下载地址
 ├── include/
 │   ├── dfb_core.php              核心：配置、JSON、登录状态、后台、工具
@@ -324,6 +329,24 @@ data/web.config（如果部署环境需要）
 
 IIS 部署时请确认 `data/` 下的 `web.config` / 请求过滤规则生效。
 
+如果使用 **PHP 内置服务器**（`php -S`）或 **nginx**，`.htaccess` / `web.config` 都不会生效：
+
+- 内置服务器：用仓库自带的 `router.php` 启动，它会在路由层拦截 `data/`、`include/`、`config.php`、`bootstrap.php` 和点文件（`.git`、`.env`、`.htaccess` 等）：
+
+  ```bash
+  php -S 127.0.0.1:8080 -t . router.php
+  ```
+
+- nginx：在 `server` 段加入（或等效规则）：
+
+  ```nginx
+  location ~ ^/(data|include)/ { deny all; }
+  location ~ ^/(config|bootstrap|router)\.php$ { deny all; }
+  location ~ /\.(?!well-known) { deny all; }
+  ```
+
+直接 `php -S 127.0.0.1:8080`（不带 `router.php`）时 `data/state.php`、`data/admin.php` 等仍可能被直接下载，仅限本机临时调试。
+
 ### 6.2 主要文件
 
 | 文件 | 内容 |
@@ -337,6 +360,7 @@ IIS 部署时请确认 `data/` 下的 `web.config` / 请求过滤规则生效。
 | `data/admin.php` | 后台密码哈希 |
 | `data/ratio_cache.php` | 战力数据短缓存 |
 | `data/covers.php` | 封面索引缓存 |
+| `data/cover_overrides.json` | 封面补充表（手填，优先级最高） |
 | `data/image_cache/` | 成品图短缓存 |
 | `data/ratio_image_cache/` | 远程头像 / 封面缓存 |
 
@@ -369,6 +393,31 @@ config.php
 ```
 
 图片缓存可以删除，删除后会自动重建。
+
+### 6.5 封面索引与补充表
+
+封面索引来自 `DanceFengBot/dfb-miscellaneous` 仓库，缓存 7 天，写在 `data/covers.php`。
+
+下载顺序：
+
+1. `raw.githubusercontent.com`；
+2. 失败时自动改用 `api.github.com` 的 Contents API（返回 base64 正文）。
+
+因此 raw 不可达、但 `api.github.com` 可用的网络也能正常生成索引。
+
+社区索引大约每月更新一次，新曲上线到索引更新之间会没有封面。可以手写补充表 `data/cover_overrides.json`（参考 `data/cover_overrides.example.json`）：
+
+```json
+{
+  "23686": "https://asset-music.oss-cn-shanghai.aliyuncs.com/dancecube/xxx.jpg",
+  "23690": "https://asset-music.oss-cn-shanghai.aliyuncs.com/dancecube/yyy.jpg"
+}
+```
+
+- 键是 `MusicID`，值是完整图片地址；
+- 优先级最高：先查补充表，再查官谱索引、非官谱索引；
+- 不写入 `data/covers.php`，索引 7 天刷新不会覆盖它；
+- 文件缺失或格式错误时会被忽略，不影响正常索引。
 
 ---
 
@@ -567,7 +616,7 @@ admin.clear.login
 | --- | --- | --- |
 | 战力数据 | `data/ratio_cache.php` | B15/B30/AP30 共用短缓存 |
 | 远程图片 | `data/ratio_image_cache/` | 头像、封面等，默认 7 天 |
-| 封面索引 | `data/covers.php` | 官方封面列表 |
+| 封面索引 | `data/covers.php` | 官方 / 非官谱封面列表，raw 失败时自动走 `api.github.com`；`data/cover_overrides.json` 优先 |
 | 成品图 | `data/image_cache/` | 默认 180 秒 |
 | 浏览器 | 客户端 | `max-age=180` + ETag |
 
@@ -593,7 +642,7 @@ data/ratio_cache.php
 data/covers.php
 ```
 
-删除后下一次访问会重新生成。
+删除后下一次访问会重新生成。`data/cover_overrides.json` 是手写的补充表，不属于缓存，删除 `data/covers.php` 不会影响它。
 
 ---
 
@@ -720,6 +769,12 @@ App 的 APK 下载地址由 `app-update.json` 和 `download/` 目录共同维护
 - 可适当调大 `dfb_timeout`；
 - 不要频繁清理图片缓存。
 
+### 封面显示为占位图
+
+- 先看 `data/covers.php` 是否生成；没有生成时检查服务器能否访问 `raw.githubusercontent.com` 或 `api.github.com`（代码会自动在两者之间回落）；
+- 新曲在社区索引更新前没有封面，可写 `data/cover_overrides.json` 手动补充（见 6.5）；
+- 删除 `data/covers.php` 后，下次访问会重新拉取索引。
+
 ### 登录提示「登录身份过期」
 
 - 重新扫码 / 短信登录；
@@ -742,6 +797,7 @@ App 的 APK 下载地址由 `app-update.json` 和 `download/` 目录共同维护
 
 ### 后台管理入口不显示
 
+- `admin_user_ids` 是否已填写（必填，留空时即使 `admin_enabled` 为 `true` 也不会开启）；
 - 当前登录的舞立方 ID 是否在 `admin_user_ids`；
 - `admin_enabled` 是否为 `true`；
 - 是否已经通过后台密码验证；
@@ -767,6 +823,23 @@ php -l bootstrap.php
 php -l config.php
 find include -name '*.php' -print0 | xargs -0 -n1 php -l
 ```
+
+### 版本号
+
+版本号只在 `bootstrap.php` 里定义一次：
+
+```php
+define('DFB_VERSION', '2026.11.26');
+```
+
+升级 / 发版时**只改这一行**，以下位置都会自动跟随，不要在别处再写死版本号：
+
+| 位置 | 读取方式 |
+| --- | --- |
+| 接口返回的 `version` 字段、各功能页底部「Web 版本」 | `DFB_VERSION` |
+| 静态资源缓存版本 `?v=`（`style.css` / `standalone.css` / `app.js`） | 模板占位符 `{$dfb_version}`，由 `index.php` 用 `DFB_VERSION` 替换 |
+| 接口缓存键（战力分析 / 分数列表等） | `DFB_VERSION` |
+| 请求舞立方接口的 User-Agent | `DFB_VERSION` |
 
 ### 基础接口检查
 

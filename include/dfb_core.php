@@ -28,9 +28,7 @@ if(!defined('DFB_ROOT_DIR')) {
 if(!defined('DFB_PLUGIN_DIR')) {
 	define('DFB_PLUGIN_DIR', DFB_ROOT_DIR);
 }
-if(!defined('DFB_VERSION')) {
-	define('DFB_VERSION', '2026.11.20');
-}
+/* 版本号统一由 bootstrap.php 定义（DFB_VERSION），本文件不再声明，避免两份版本号不一致 */
 /* 舞立方官方接口根地址 */
 if(!defined('DFB_CUBE_BASE')) {
 	define('DFB_CUBE_BASE', 'https://dancedemo.shenghuayule.com/Dance');
@@ -357,10 +355,10 @@ function dfb_default_config() {
 		'dfb_timeout'    => '20',
 		'dfb_ratio_cache_ttl' => '45',
 		'dfb_gaode_key'  => '',
-		'dfb_client_ids' => '',
 		'cors_origin'    => '',
 		'admin_enabled'  => '1',
-		'admin_user_ids' => '5559326,6794241',
+		/* 必填：留空时后台管理不会开启（即使 admin_enabled 为 true） */
+		'admin_user_ids' => '',
 		'admin_password_min_length' => '8',
 		'admin_unlock_ttl' => '1800',
 		'admin_max_attempts' => '5',
@@ -1063,7 +1061,7 @@ function dfb_state_write($state) {
 	$path = dfb_state_path();
 	$dir = dirname($path);
 	if(!is_dir($dir)) {
-		@mkdir($dir, 0777, true);
+		@mkdir($dir, 0755, true);
 	}
 	$content = "<?php exit; ?>\n".dfb_json_pretty($state);
 	$tmp = $path.'.'.substr(md5(uniqid('', true)), 0, 8).'.tmp';
@@ -1274,11 +1272,17 @@ function dfb_admin_user_ids() {
 /**
  * 后台管理总开关是否开启。
  *
+ * admin_user_ids 是必填项：只把 admin_enabled 设为 true、却没有填写
+ * 管理员 ID 时，后台管理仍然视为关闭，任何账号都不会看到管理面板。
+ *
  * @return bool
  */
 function dfb_admin_master_enabled() {
 	$config = dfb_config();
-	return intval($config['admin_enabled']) === 1;
+	if(intval($config['admin_enabled']) !== 1) {
+		return false;
+	}
+	return dfb_admin_user_ids() !== array();
 }
 
 /**
@@ -1319,12 +1323,13 @@ function dfb_admin_eligible() {
  * @return string
  */
 function dfb_admin_deny_reason() {
-	if(!dfb_admin_master_enabled()) {
+	$config = dfb_config();
+	if(intval($config['admin_enabled']) !== 1) {
 		return '当前站点已关闭「后台管理」。如需开启，请把 config.php 中的 admin_enabled 设为 true。';
 	}
 	$ids = dfb_admin_user_ids();
 	if(!$ids) {
-		return '后台管理尚未配置可访问的舞立方账号：请检查 config.php 中的 admin_user_ids。';
+		return '后台管理尚未配置可访问的舞立方账号：请填写 config.php 中的 admin_user_ids（必填）。未填写时管理面板不会开启。';
 	}
 	$token = dfb_token_get(dfb_account());
 	if(!$token) {
@@ -2665,76 +2670,5 @@ function dfb_http_json_multi($requests, $timeout = 0) {
 	return $result;
 }
 
-/**
- * 二维码登录可用的 client_id 列表。
- *
- * 读取顺序：
- *   1. config.php 里的 ``dfb_client_ids``（字符串或数组）；
- *   2. ``data/client_ids.json``（可直接把 Python 端的 TokenIds.json 拷过来）；
- *   3. ``data/client_ids.txt``（一行一个）。
- *
- * 都为空时返回空数组，前端扫码登录会提示去补配置。
- *
- * @return array
- */
-function dfb_client_ids() {
-	$config = dfb_config();
-	$list = dfb_parse_client_ids(isset($config['dfb_client_ids']) ? $config['dfb_client_ids'] : '');
-	if($list) {
-		return $list;
-	}
-	foreach(array('client_ids.json', 'client_ids.txt') as $name) {
-		$path = dfb_data_dir().$name;
-		if(!is_file($path)) {
-			continue;
-		}
-		$raw = @file_get_contents($path);
-		if(!is_string($raw) || $raw === '') {
-			continue;
-		}
-		$list = dfb_parse_client_ids($raw);
-		if($list) {
-			return $list;
-		}
-	}
-	return array();
-}
-
-/**
- * 把配置 / JSON / 纯文本里的 client_id 规整成数组。
- *
- * @param mixed $raw
- * @return array
- */
-function dfb_parse_client_ids($raw) {
-	if(is_array($raw)) {
-		$list = array();
-		foreach($raw as $item) {
-			if(is_scalar($item) && trim((string)$item) !== '') {
-				$list[] = trim((string)$item);
-			}
-		}
-		return array_values(array_unique($list));
-	}
-	$raw = trim((string)$raw);
-	if($raw === '') {
-		return array();
-	}
-	if(substr($raw, 0, 1) === '[') {
-		$decoded = json_decode($raw, true);
-		if(is_array($decoded)) {
-			return dfb_parse_client_ids($decoded);
-		}
-	}
-	$parts = preg_split('/[\s,，;；]+/u', $raw);
-	$list = array();
-	if(is_array($parts)) {
-		foreach($parts as $part) {
-			$part = trim($part);
-			if($part !== '') {
-				$list[] = $part;
-			}
-		}
-	}
-	return array_values(array_unique($list));
-}
+/* 扫码登录已改为动态会话（GetQrCode 不带 id），不再需要预配置 client_id；
+   旧的 dfb_client_ids() / data/client_ids.* 支持已移除。 */

@@ -32,9 +32,6 @@ return array(
 	/* 战力分析数据缓存秒数；0 表示不缓存。B15/B30/AP30 共用同一份缓存 */
 	'dfb_ratio_cache_ttl' => '45',
 
-	/* 扫码登录客户端 ID（可选）。留空时读取 data/client_ids.json 或 data/client_ids.txt */
-	'dfb_client_ids' => '',
-
 	/* 高德地图 Web 服务 Key，只有「查找机台」需要 */
 	'dfb_gaode_key'  => '',
 
@@ -59,7 +56,13 @@ return array(
 	 */
 	'admin_enabled'  => true,
 
-	/* 允许进入后台管理的舞立方用户 ID（逗号 / 空格分隔，也可以写数组） */
+	/*
+	 * 【必填】允许进入后台管理的舞立方用户 ID（逗号 / 空格分隔，也可以写数组）。
+	 *
+	 * 留空时后台管理不会开启：即使 admin_enabled 为 true，也不会出现
+	 * 「后台管理」入口，接口层同样拒绝所有 admin.* 操作。
+	 * 例如：'admin_user_ids' => '1234567,7654321',
+	 */
 	'admin_user_ids' => '',
 
 	/* 后台密码最小长度（字符数）。默认 8，最低按 6 生效 */

@@ -1351,6 +1351,10 @@
   line-height: 1.5;
   word-break: break-word;
 }
+.dfb-root .dfb-team-point-month {
+  color: var(--dfb-primary);
+  font-weight: 700;
+}
 @media (max-width: 560px) {
   .dfb-root .dfb-team-hero { align-items: flex-start; }
   .dfb-root .dfb-team-badge { margin-left: auto; }
@@ -1589,6 +1593,7 @@ body.dfb-dark .dfb-page-foot { color: #8f879e; }
   color: #d8cfe4 !important;
   border-color: #453a57 !important;
 }
+.dfb-root.dfb-dark .dfb-team-point-month { color: #c9b6ff !important; }
 .dfb-root.dfb-dark .dfb-alert.ok,
 .dfb-root.dfb-dark .dfb-alert.success { background: #173326 !important; color: #9be6ba !important; border-color: #24553a !important; }
 .dfb-root.dfb-dark .dfb-alert.warn { background: #382b18 !important; color: #f4d99d !important; border-color: #5c4726 !important; }

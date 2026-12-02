@@ -3,5 +3,6 @@
 !.htaccess
 !index.html
 !admin.example.php
+!cover_overrides.example.json
 !changelog.json
 !README.txt
