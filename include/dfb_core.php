@@ -1139,6 +1139,46 @@ function dfb_token_set($account, $token) {
 }
 
 /**
+ * 把舞立方 GetInfo 返回的昵称同步进 token 缓存。
+ *
+ * 侧边栏「当前用户」读的是 token 里缓存的昵称，而个人信息页显示的是
+ * GetInfo 的实时昵称。用户在舞立方改名后，如果一直沿用登录时缓存的旧昵称，
+ * 就会出现「侧边栏名字和个人信息页名字不一致」。
+ *
+ * 每次拿到本人 profile 时调用本函数：写回昵称并刷新 nameUpdated，
+ * dfb_act_state() 会按 TTL 重新拉取一次昵称。
+ *
+ * @param string $account
+ * @param array  $token
+ * @param array  $profile
+ * @return array 可能更新过的 token
+ */
+function dfb_token_sync_name($account, $token, $profile) {
+	if(!is_array($token) || !is_array($profile)) {
+		return $token;
+	}
+	$raw = isset($profile['userName']) ? trim((string)$profile['userName']) : '';
+	if($raw === '') {
+		return $token;
+	}
+	$name = dfb_truncate(dfb_plain($raw), 40);
+	if($name === '') {
+		return $token;
+	}
+	$token['userName'] = $name;
+	/* 无论昵称是否变化都刷新时间戳：它同时是 dfb_act_state() 的 TTL 依据 */
+	$token['nameUpdated'] = time();
+	if((string)$account !== '') {
+		try {
+			dfb_token_set($account, $token);
+		} catch(Exception $e) {
+			/* 写入失败不影响本次请求，下次拿到 profile 时再试 */
+		}
+	}
+	return $token;
+}
+
+/**
  * 删除某个账号的 Token，返回被删除的 Token（不存在时返回 null）。
  *
  * @param string $account

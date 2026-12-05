@@ -311,9 +311,534 @@ function dfb_login_phone_verify($ticket, $account, $smsCode) {
  * ==================================================================== */
 
 /**
+ * 读取高德地图 Web 服务 Key（缺失时抛出可读错误）。
+ *
+ * @return string
+ * @throws DfbError
+ */
+function dfb_gaode_key() {
+	$config = dfb_config();
+	$key = trim((string)$config['dfb_gaode_key']);
+	if($key === '' || $key === 'xxx') {
+		throw new DfbError('还没有配置「高德地图 Key」，请在 config.php 里填写 dfb_gaode_key（查找 / 添加机台需要）。', 500);
+	}
+	return $key;
+}
+
+/**
+ * 高德返回值可能是字符串、空数组或 null，这里统一成字符串。
+ *
+ * @param mixed $value
+ * @return string
+ */
+function dfb_gaode_text($value) {
+	return is_scalar($value) ? trim((string)$value) : '';
+}
+
+/**
+ * 区县列表缓存文件（按城市缓存 7 天，减少高德配额消耗）。
+ *
+ * @return string
+ */
+function dfb_gaode_district_cache_path() {
+	return dfb_data_dir().'gaode_districts.php';
+}
+
+/**
+ * 读取区县缓存。
+ *
+ * @return array
+ */
+function dfb_gaode_district_cache_read() {
+	$raw = @file_get_contents(dfb_gaode_district_cache_path());
+	if(!is_string($raw) || $raw === '') {
+		return array();
+	}
+	$pos = strpos($raw, '{');
+	if($pos === false) {
+		return array();
+	}
+	$data = json_decode(substr($raw, $pos), true);
+	if(!is_array($data)) {
+		return array();
+	}
+	return isset($data['entries']) && is_array($data['entries']) ? $data['entries'] : array();
+}
+
+/**
+ * 写入区县缓存（顺手清掉过期项）。
+ *
+ * @param array $entries
+ * @return void
+ */
+function dfb_gaode_district_cache_write($entries) {
+	$now = time();
+	foreach($entries as $key => $item) {
+		if(!is_array($item) || empty($item['updated']) || intval($item['updated']) + 7 * 86400 <= $now) {
+			unset($entries[$key]);
+		}
+	}
+	$content = "<?php exit; ?>\n".dfb_json_pretty(array('entries' => $entries));
+	@file_put_contents(dfb_gaode_district_cache_path(), $content, LOCK_EX);
+}
+
+/**
+ * 查询某个城市下的区县列表。
+ *
+ * @param string $city 城市名（直辖市可直接传省名）
+ * @return array
+ */
+function dfb_gaode_districts($city) {
+	$city = trim((string)$city);
+	if($city === '') {
+		return array();
+	}
+	$cache = dfb_gaode_district_cache_read();
+	if(isset($cache[$city]['list']) && is_array($cache[$city]['list'])
+		&& intval($cache[$city]['updated']) + 7 * 86400 > time()) {
+		return $cache[$city]['list'];
+	}
+	$key = dfb_gaode_key();
+	$resp = dfb_http_json(
+		'GET',
+		'https://restapi.amap.com/v3/config/district?keywords='.rawurlencode($city)
+			.'&subdistrict=1&extensions=base&key='.rawurlencode($key),
+		array(),
+		null,
+		20
+	);
+	if($resp['status'] !== 200 || !is_array($resp['data']) || (isset($resp['data']['status']) && (string)$resp['data']['status'] !== '1')) {
+		return array();
+	}
+	$list = array();
+	$root = isset($resp['data']['districts'][0]) && is_array($resp['data']['districts'][0])
+		? $resp['data']['districts'][0]
+		: array();
+	if(isset($root['districts']) && is_array($root['districts'])) {
+		foreach($root['districts'] as $item) {
+			$name = isset($item['name']) ? trim((string)$item['name']) : '';
+			if($name !== '') {
+				$list[] = $name;
+			}
+		}
+	}
+	$list = array_values(array_unique($list));
+	if($list) {
+		$cache[$city] = array('updated' => time(), 'list' => $list);
+		dfb_gaode_district_cache_write($cache);
+	}
+	return $list;
+}
+
+/**
+ * 省 / 市 / 区三级行政区划缓存文件（按关键词缓存 7 天）。
+ *
+ * @return string
+ */
+function dfb_gaode_division_cache_path() {
+	return dfb_data_dir().'gaode_divisions.php';
+}
+
+/**
+ * 读取三级行政区划缓存。
+ *
+ * @return array
+ */
+function dfb_gaode_division_cache_read() {
+	$raw = @file_get_contents(dfb_gaode_division_cache_path());
+	if(!is_string($raw) || $raw === '') {
+		return array();
+	}
+	$pos = strpos($raw, '{');
+	if($pos === false) {
+		return array();
+	}
+	$data = json_decode(substr($raw, $pos), true);
+	if(!is_array($data)) {
+		return array();
+	}
+	return isset($data['entries']) && is_array($data['entries']) ? $data['entries'] : array();
+}
+
+/**
+ * 写入三级行政区划缓存（顺手清掉过期项）。
+ *
+ * @param array $entries
+ * @return void
+ */
+function dfb_gaode_division_cache_write($entries) {
+	$now = time();
+	foreach($entries as $key => $item) {
+		if(!is_array($item) || empty($item['updated']) || intval($item['updated']) + 7 * 86400 <= $now) {
+			unset($entries[$key]);
+		}
+	}
+	$content = "<?php exit; ?>\n".dfb_json_pretty(array('entries' => $entries));
+	@file_put_contents(dfb_gaode_division_cache_path(), $content, LOCK_EX);
+}
+
+/**
+ * 查询高德行政区划的下级列表（省 / 市 / 区通用）。
+ *
+ * keyword 为空表示查询全国省份（keywords=中国）。
+ *
+ * @param string $keyword
+ * @return array 每项 array('name', 'level', 'adcode')
+ */
+function dfb_gaode_division_items($keyword) {
+	$keyword = trim((string)$keyword);
+	if($keyword === '') {
+		$keyword = '中国';
+	}
+	$cache = dfb_gaode_division_cache_read();
+	if(isset($cache[$keyword]['items']) && is_array($cache[$keyword]['items'])
+		&& intval($cache[$keyword]['updated']) + 7 * 86400 > time()) {
+		return $cache[$keyword]['items'];
+	}
+	$key = dfb_gaode_key();
+	$resp = dfb_http_json(
+		'GET',
+		'https://restapi.amap.com/v3/config/district?keywords='.rawurlencode($keyword)
+			.'&subdistrict=1&extensions=base&key='.rawurlencode($key),
+		array(),
+		null,
+		20
+	);
+	if($resp['status'] !== 200 || !is_array($resp['data']) || (isset($resp['data']['status']) && (string)$resp['data']['status'] !== '1')) {
+		return array();
+	}
+	$root = isset($resp['data']['districts'][0]) && is_array($resp['data']['districts'][0])
+		? $resp['data']['districts'][0]
+		: array();
+	$items = array();
+	if(isset($root['districts']) && is_array($root['districts'])) {
+		foreach($root['districts'] as $item) {
+			$name = isset($item['name']) ? trim((string)$item['name']) : '';
+			if($name === '') {
+				continue;
+			}
+			$items[] = array(
+				'name'   => $name,
+				'level'  => isset($item['level']) ? trim((string)$item['level']) : '',
+				'adcode' => isset($item['adcode']) ? trim((string)$item['adcode']) : '',
+			);
+		}
+	}
+	if($items) {
+		$cache[$keyword] = array('updated' => time(), 'items' => $items);
+		dfb_gaode_division_cache_write($cache);
+	}
+	return $items;
+}
+
+/**
+ * 是否直辖市（北京 / 上海 / 天津 / 重庆）。
+ *
+ * @param string $province
+ * @return bool
+ */
+function dfb_machine_is_municipality($province) {
+	return in_array(trim((string)$province), array('北京市', '上海市', '天津市', '重庆市'), true);
+}
+
+/**
+ * 直辖市下辖的区县列表。
+ *
+ * 高德行政区划里直辖市是「省 → 北京城区 / 上海城区（city）→ 区县」，
+ * 所以只查省级得到的是「北京城区」而不是区县，需要再按 city 的 adcode
+ * 查下一级；若接口直接返回了 district 级子项则直接使用。
+ *
+ * @param array $provinceItems dfb_gaode_division_items($province) 的结果
+ * @return array 区县名称
+ */
+function dfb_machine_municipality_districts($provinceItems) {
+	$out = array();
+	foreach($provinceItems as $item) {
+		$level = isset($item['level']) ? $item['level'] : '';
+		$adcode = isset($item['adcode']) ? $item['adcode'] : '';
+		if($level !== 'city' || $adcode === '') {
+			continue;
+		}
+		foreach(dfb_gaode_division_items($adcode) as $child) {
+			if(isset($child['name']) && $child['name'] !== '') {
+				$out[] = $child['name'];
+			}
+		}
+	}
+	if(!$out) {
+		foreach($provinceItems as $item) {
+			if($item['level'] === 'district' && $item['name'] !== '') {
+				$out[] = $item['name'];
+			}
+		}
+	}
+	return array_values(array_unique($out));
+}
+
+/**
+ * 省份排序：直辖市置顶，台港澳置底，其余按常见行政区顺序。
+ *
+ * @param array $provinces
+ * @return array
+ */
+function dfb_machine_sort_provinces($provinces) {
+	static $order = array(
+		'北京市', '天津市', '上海市', '重庆市',
+		'河北省', '山西省', '内蒙古自治区', '辽宁省', '吉林省', '黑龙江省',
+		'江苏省', '浙江省', '安徽省', '福建省', '江西省', '山东省',
+		'河南省', '湖北省', '湖南省',
+		'广东省', '广西壮族自治区', '海南省',
+		'四川省', '贵州省', '云南省', '西藏自治区',
+		'陕西省', '甘肃省', '青海省', '宁夏回族自治区', '新疆维吾尔自治区',
+		'台湾省', '香港特别行政区', '澳门特别行政区',
+	);
+	static $rank = null;
+	if($rank === null) {
+		$rank = array();
+		foreach($order as $index => $name) {
+			$rank[$name] = $index;
+		}
+	}
+	$items = array();
+	$position = 0;
+	foreach($provinces as $name) {
+		$items[] = array(
+			'name'     => $name,
+			'rank'     => isset($rank[$name]) ? $rank[$name] : 1000,
+			'position' => $position++,
+		);
+	}
+	usort($items, function ($a, $b) {
+		if($a['rank'] === $b['rank']) {
+			return $a['position'] < $b['position'] ? -1 : 1;
+		}
+		return $a['rank'] < $b['rank'] ? -1 : 1;
+	});
+	$out = array();
+	foreach($items as $item) {
+		$out[] = $item['name'];
+	}
+	return $out;
+}
+
+/**
+ * 省 / 市 / 区三级选择框数据。
+ *
+ * - 不传 province：返回省份列表；
+ * - 只传 province：返回城市列表；直辖市直接返回「市辖区」+ 区县列表；
+ * - 传 province + city：返回区县列表。
+ *
+ * @param array $input
+ * @return array
+ * @throws DfbError
+ */
+function dfb_machine_regions_lookup($input) {
+	$province = isset($input['province']) ? trim((string)$input['province']) : '';
+	$city = isset($input['city']) ? trim((string)$input['city']) : '';
+
+	if($province === '') {
+		$items = dfb_gaode_division_items('中国');
+		$provinces = array();
+		foreach($items as $item) {
+			if($item['name'] !== '') {
+				$provinces[] = $item['name'];
+			}
+		}
+		if(!$provinces) {
+			throw new DfbError('高德地图行政区划获取失败，请稍后再试。', 502);
+		}
+		return array('ok' => true, 'level' => 'province', 'provinces' => dfb_machine_sort_provinces($provinces));
+	}
+
+	/* 先确认这个省的下级是「市」还是「区县」：直辖市没有市级 */
+	$provinceItems = dfb_gaode_division_items($province);
+	$cities = array();
+	$districts = array();
+	foreach($provinceItems as $item) {
+		if($item['level'] === 'city') {
+			$cities[] = $item['name'];
+		} else {
+			$districts[] = $item['name'];
+		}
+	}
+	$isMunicipality = dfb_machine_is_municipality($province) || !$cities;
+
+	if($city === '') {
+		if($isMunicipality) {
+			$districtNames = $districts;
+			if(!$districtNames) {
+				$districtNames = dfb_machine_municipality_districts($provinceItems);
+			}
+			if(!$districtNames) {
+				throw new DfbError('没有取到该直辖市的区县列表，请稍后再试。', 502);
+			}
+			return array(
+				'ok'           => true,
+				'level'        => 'district',
+				'municipality' => true,
+				'city'         => '市辖区',
+				'cityValue'    => '市辖区',
+				'districts'    => $districtNames,
+			);
+		}
+		if(!$cities) {
+			throw new DfbError('没有取到该省份的城市列表，请稍后再试。', 502);
+		}
+		return array('ok' => true, 'level' => 'city', 'municipality' => false, 'cities' => $cities);
+	}
+
+	if($isMunicipality) {
+		$districtNames = dfb_machine_municipality_districts($provinceItems);
+		if(!$districtNames) {
+			$districtNames = $districts;
+		}
+		if(!$districtNames) {
+			throw new DfbError('没有取到该直辖市的区县列表，请稍后再试。', 502);
+		}
+		return array(
+			'ok'           => true,
+			'level'        => 'district',
+			'municipality' => true,
+			'city'         => '市辖区',
+			'districts'    => $districtNames,
+		);
+	}
+
+	/* 区县列表：普通省份按城市名查询 */
+	$items = dfb_gaode_division_items($city);
+	$districts = array();
+	foreach($items as $item) {
+		if($item['name'] !== '') {
+			$districts[] = $item['name'];
+		}
+	}
+	if(!$districts) {
+		throw new DfbError('没有取到该城市的区县列表，请稍后再试。', 502);
+	}
+	return array(
+		'ok'           => true,
+		'level'        => 'district',
+		'municipality' => false,
+		'city'         => $city,
+		'districts'    => $districts,
+	);
+}
+
+/**
+ * 地图选点用：地址 → 坐标，或坐标 → 省市区 + 区县列表。
+ *
+ * @param array $input address 或 location（"lng,lat"）
+ * @return array
+ * @throws DfbError
+ */
+function dfb_machine_geo_lookup($input) {
+	$key = dfb_gaode_key();
+	$address = isset($input['address']) ? trim((string)$input['address']) : '';
+	$location = isset($input['location']) ? trim((string)$input['location']) : '';
+	if($location === '' && $address === '') {
+		throw new DfbError('请提供地址或地图坐标。', 400);
+	}
+
+	$province = '';
+	$city = '';
+	$district = '';
+	$adcode = '';
+	$formatted = '';
+
+	if($location !== '') {
+		if(!preg_match('/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/', $location)) {
+			throw new DfbError('地图坐标格式不正确。', 400);
+		}
+		$parts = explode(',', $location);
+		$lng = floatval($parts[0]);
+		$lat = floatval($parts[1]);
+		if($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
+			throw new DfbError('地图坐标超出范围。', 400);
+		}
+		$resp = dfb_http_json(
+			'GET',
+			'https://restapi.amap.com/v3/geocode/regeo?location='.rawurlencode($location)
+				.'&extensions=base&key='.rawurlencode($key),
+			array(),
+			null,
+			20
+		);
+		if($resp['status'] !== 200 || !is_array($resp['data']) || (isset($resp['data']['status']) && (string)$resp['data']['status'] !== '1')) {
+			throw new DfbError('高德地图逆地理编码失败，请稍后再试。', 502);
+		}
+		$regeo = isset($resp['data']['regeocode']) && is_array($resp['data']['regeocode'])
+			? $resp['data']['regeocode']
+			: array();
+		$comp = isset($regeo['addressComponent']) && is_array($regeo['addressComponent'])
+			? $regeo['addressComponent']
+			: array();
+		$province = dfb_gaode_text(isset($comp['province']) ? $comp['province'] : '');
+		$city = dfb_gaode_text(isset($comp['city']) ? $comp['city'] : '');
+		$district = dfb_gaode_text(isset($comp['district']) ? $comp['district'] : '');
+		$adcode = dfb_gaode_text(isset($comp['adcode']) ? $comp['adcode'] : '');
+		$formatted = dfb_gaode_text(isset($regeo['formatted_address']) ? $regeo['formatted_address'] : '');
+	} else {
+		$resp = dfb_http_json(
+			'GET',
+			'https://restapi.amap.com/v3/geocode/geo?address='.rawurlencode($address)
+				.'&output=json&key='.rawurlencode($key),
+			array(),
+			null,
+			20
+		);
+		if($resp['status'] !== 200 || !is_array($resp['data']) || (isset($resp['data']['status']) && (string)$resp['data']['status'] !== '1')) {
+			throw new DfbError('高德地图地址解析失败，请稍后再试。', 502);
+		}
+		$geo = isset($resp['data']['geocodes'][0]) && is_array($resp['data']['geocodes'][0])
+			? $resp['data']['geocodes'][0]
+			: array();
+		$location = dfb_gaode_text(isset($geo['location']) ? $geo['location'] : '');
+		if($location === '' || strpos($location, ',') === false) {
+			throw new DfbError('没有找到这个地址，请换个关键词或直接在地图上点选。', 404);
+		}
+		$parts = explode(',', $location);
+		$lng = floatval($parts[0]);
+		$lat = floatval($parts[1]);
+		$province = dfb_gaode_text(isset($geo['province']) ? $geo['province'] : '');
+		$city = dfb_gaode_text(isset($geo['city']) ? $geo['city'] : '');
+		$district = dfb_gaode_text(isset($geo['district']) ? $geo['district'] : '');
+		$adcode = dfb_gaode_text(isset($geo['adcode']) ? $geo['adcode'] : '');
+		$formatted = $address;
+	}
+
+	$isMunicipality = dfb_machine_is_municipality($province);
+	if($isMunicipality && ($city === '' || $city === $province)) {
+		$city = '市辖区';
+	}
+	if($isMunicipality) {
+		/* 直辖市的区县在「北京城区」等 city 级下面，需要再查一层 */
+		$districts = dfb_machine_municipality_districts(dfb_gaode_division_items($province));
+	} else {
+		$districtKeyword = $city !== '' ? $city : $province;
+		$districts = $districtKeyword !== '' ? dfb_gaode_districts($districtKeyword) : array();
+	}
+
+	return array(
+		'ok'         => true,
+		'longitude'  => $lng,
+		'latitude'   => $lat,
+		'location'   => $lng.','.$lat,
+		'province'   => $province,
+		'city'       => $city !== '' ? $city : $province,
+		'district'   => $district,
+		'adcode'     => $adcode,
+		'address'    => $formatted,
+		'districts'  => $districts,
+	);
+}
+
+/**
  * 按地区查找舞立方机台。
  *
+ * 上游接口结果之外，还会合并「用户投稿 + 管理员已通过」的本地机台。
+ *
  * @param string $region
+ * @param string $account
  * @return array
  * @throws DfbError
  */
@@ -427,8 +952,91 @@ function dfb_data_machine_list($region, $account = '') {
 		$record['exclusionMine'] = $exclusion && intval($exclusion['userId']) === $currentUserId;
 		$list[] = $record;
 	}
+	/* 合并用户投稿、管理员已通过的本地机台 */
+	if(function_exists('dfb_machine_submissions_approved')) {
+		foreach(dfb_machine_submissions_approved() as $sub) {
+			if(!dfb_machine_submission_matches_region($sub, $region, $lng, $lat)) {
+				continue;
+			}
+			$terminalId = isset($sub['terminalId']) ? trim((string)$sub['terminalId']) : '';
+			if($terminalId === '') {
+				continue;
+			}
+			$summary = dfb_machine_reviews_summary($terminalId);
+			$images = array();
+			foreach(array('frontImage', 'machineImage') as $imageKey) {
+				$url = isset($sub[$imageKey]) ? trim((string)$sub[$imageKey]) : '';
+				if($url !== '') {
+					$images[] = $url;
+				}
+			}
+			$provinceCity = trim(dfb_gaode_text(isset($sub['province']) ? $sub['province'] : '').' '
+				.trim((string)(isset($sub['city']) ? $sub['city'] : '')));
+			$localAddress = isset($sub['address']) ? (string)$sub['address'] : '';
+			$localDistrict = isset($sub['district']) ? (string)$sub['district'] : '';
+			if($localDistrict !== '') {
+				$hasDistrict = function_exists('mb_strpos')
+					? mb_strpos($localAddress, $localDistrict, 0, 'UTF-8')
+					: strpos($localAddress, $localDistrict);
+				if($hasDistrict === false) {
+					$localAddress = $localDistrict.' '.$localAddress;
+				}
+			}
+			$record = array(
+				'terminalId'   => $terminalId,
+				'placeName'    => isset($sub['placeName']) ? (string)$sub['placeName'] : '',
+				'address'      => trim($localAddress),
+				'provinceCity' => $provinceCity,
+				'online'       => false,
+				'show'         => !empty($sub['show']),
+				'verified'     => 1,
+				'latitude'     => isset($sub['latitude']) ? (float)$sub['latitude'] : 0,
+				'longitude'    => isset($sub['longitude']) ? (float)$sub['longitude'] : 0,
+				'images'       => $images,
+				'reviewCount'  => intval($summary['count']),
+				'reviewAvg'    => floatval($summary['avg']),
+				'local'        => true,
+				'submittedBy'  => isset($sub['userName']) ? (string)$sub['userName'] : '',
+			);
+			$exclusion = isset($exclusions[$terminalId]) ? $exclusions[$terminalId] : null;
+			if($exclusion && $exclusion['status'] === 'approved') {
+				$record['exclusionReason'] = $exclusion['reason'];
+				$record['exclusionBy'] = $exclusion['userName'];
+				$record['exclusionAt'] = $exclusion['createdAt'];
+				$excluded[] = $record;
+				continue;
+			}
+			$record['exclusionStatus'] = $exclusion ? $exclusion['status'] : '';
+			$record['exclusionReason'] = $exclusion ? $exclusion['reason'] : '';
+			$record['exclusionMine'] = $exclusion && intval($exclusion['userId']) === $currentUserId;
+			$list[] = $record;
+		}
+	}
+
 	if(!$list && !$excluded) {
 		throw new DfbError('在“'.$region.'”似乎没有找到舞立方欸...', 404);
+	}
+
+	/* 秀机置顶：官方机台与本地投稿统一按 show 排序，其余保持原有顺序 */
+	if(count($list) > 1) {
+		$ordered = array();
+		foreach($list as $position => $item) {
+			$ordered[] = array(
+				'item'     => $item,
+				'show'     => !empty($item['show']) ? 1 : 0,
+				'position' => $position,
+			);
+		}
+		usort($ordered, function ($a, $b) {
+			if($a['show'] !== $b['show']) {
+				return $a['show'] > $b['show'] ? -1 : 1;
+			}
+			return $a['position'] < $b['position'] ? -1 : 1;
+		});
+		$list = array();
+		foreach($ordered as $row) {
+			$list[] = $row['item'];
+		}
 	}
 
 	return array(

@@ -1213,6 +1213,11 @@
       }, '正在读取个人信息…').then(function (data) {
         currentData = data;
         var profile = data.profile || {};
+        /* 侧边栏「当前用户」跟着个人信息页的实时昵称走（token 缓存可能过期） */
+        if (data.isSelf && profile.userName) {
+          setDisplayName(profile.userName);
+          if (state.info) state.info.userName = profile.userName;
+        }
         result.appendChild(profileHero(profile));
         result.appendChild(spacer(12));
         if (profile.status === 'private') {
@@ -1913,6 +1918,582 @@
       return card('排除列表（' + list.length + '）', '已确认撤机或倒闭的场地，默认折叠。', [toggle, spacer(8), body]);
     }
 
+    /* ------------------------------------------------------ 新增机台投稿 */
+    var submitImages = { front: '', machine: '' };
+    var submitPoint = null;
+    var submitAddressTouched = false;
+
+    function mapProject(lng, lat, zoom) {
+      var size = 256 * Math.pow(2, zoom);
+      var sin = Math.sin(lat * Math.PI / 180);
+      sin = Math.max(-0.9999, Math.min(0.9999, sin));
+      return {
+        x: (lng + 180) / 360 * size,
+        y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * size
+      };
+    }
+
+    function mapUnproject(x, y, zoom) {
+      var size = 256 * Math.pow(2, zoom);
+      var lng = x / size * 360 - 180;
+      var n = Math.PI - 2 * Math.PI * y / size;
+      var lat = 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+      return { lng: lng, lat: lat };
+    }
+
+    function mapTileUrl(x, y, z) {
+      var server = 1 + ((x + y) % 4);
+      return 'https://webrd0' + server + '.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8'
+        + '&x=' + x + '&y=' + y + '&z=' + z;
+    }
+
+    /* 轻量地图选点：高德栅格瓦片 + 自己实现的拖拽 / 缩放 / 点选，无需 JS API Key */
+    function buildMapPicker(onPick) {
+      var map = el('div', { class: 'dfb-map' });
+      var tiles = el('div', { class: 'dfb-map-tiles' });
+      var marker = el('div', { class: 'dfb-map-marker', hidden: true });
+      var zoomIn = el('button', { class: 'dfb-map-zoom', type: 'button', text: '＋' });
+      var zoomOut = el('button', { class: 'dfb-map-zoom', type: 'button', text: '－' });
+      var hint = el('div', { class: 'dfb-map-hint', text: '点击地图选择机台位置，可拖动 / 缩放' });
+      map.appendChild(tiles);
+      map.appendChild(marker);
+      map.appendChild(zoomIn);
+      map.appendChild(zoomOut);
+      map.appendChild(hint);
+
+      var state = { lng: 113.2644, lat: 23.1291, zoom: 11, marker: null };
+      var drag = null;
+
+      function render() {
+        var width = map.clientWidth || 0;
+        var height = map.clientHeight || 0;
+        if (!width || !height) return;
+        var center = mapProject(state.lng, state.lat, state.zoom);
+        var left = center.x - width / 2;
+        var top = center.y - height / 2;
+        var limit = Math.pow(2, state.zoom);
+        tiles.innerHTML = '';
+        var x0 = Math.floor(left / 256);
+        var x1 = Math.floor((left + width) / 256);
+        var y0 = Math.floor(top / 256);
+        var y1 = Math.floor((top + height) / 256);
+        for (var x = x0; x <= x1; x++) {
+          if (x < 0 || x >= limit) continue;
+          for (var y = y0; y <= y1; y++) {
+            if (y < 0 || y >= limit) continue;
+            var tile = document.createElement('img');
+            tile.className = 'dfb-map-tile';
+            tile.alt = '';
+            tile.draggable = false;
+            tile.src = mapTileUrl(x, y, state.zoom);
+            tile.style.left = (x * 256 - left) + 'px';
+            tile.style.top = (y * 256 - top) + 'px';
+            tiles.appendChild(tile);
+          }
+        }
+        if (state.marker) {
+          var pos = mapProject(state.marker.lng, state.marker.lat, state.zoom);
+          marker.hidden = false;
+          marker.style.left = (pos.x - left) + 'px';
+          marker.style.top = (pos.y - top) + 'px';
+        } else {
+          marker.hidden = true;
+        }
+      }
+
+      function pointAt(px, py) {
+        var width = map.clientWidth || 0;
+        var height = map.clientHeight || 0;
+        var center = mapProject(state.lng, state.lat, state.zoom);
+        return mapUnproject(center.x - width / 2 + px, center.y - height / 2 + py, state.zoom);
+      }
+
+      function panBy(dx, dy) {
+        var center = mapProject(state.lng, state.lat, state.zoom);
+        var next = mapUnproject(center.x - dx, center.y - dy, state.zoom);
+        state.lng = next.lng;
+        state.lat = next.lat;
+        render();
+      }
+
+      function zoomBy(delta) {
+        var next = Math.max(3, Math.min(18, state.zoom + delta));
+        if (next === state.zoom) return;
+        state.zoom = next;
+        render();
+      }
+
+      map.addEventListener('pointerdown', function (e) {
+        if (e.target && e.target.closest && e.target.closest('.dfb-map-zoom')) return;
+        drag = { x: e.clientX, y: e.clientY, moved: false };
+        try { map.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      map.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x;
+        var dy = e.clientY - drag.y;
+        if (!drag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+        drag.moved = true;
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        panBy(dx, dy);
+      });
+      map.addEventListener('pointerup', function (e) {
+        if (!drag) return;
+        var moved = drag.moved;
+        drag = null;
+        if (moved) return;
+        var rect = map.getBoundingClientRect();
+        var point = pointAt(e.clientX - rect.left, e.clientY - rect.top);
+        state.marker = point;
+        render();
+        if (onPick) onPick(point.lng, point.lat);
+      });
+      map.addEventListener('pointercancel', function () { drag = null; });
+      map.addEventListener('wheel', function (e) {
+        e.preventDefault();
+        zoomBy(e.deltaY < 0 ? 1 : -1);
+      }, { passive: false });
+      zoomIn.addEventListener('click', function (e) { e.stopPropagation(); zoomBy(1); });
+      zoomOut.addEventListener('click', function (e) { e.stopPropagation(); zoomBy(-1); });
+
+      return {
+        el: map,
+        refresh: render,
+        setView: function (lng, lat, zoom) {
+          state.lng = Number(lng);
+          state.lat = Number(lat);
+          if (zoom) state.zoom = Math.max(3, Math.min(18, zoom));
+          render();
+        },
+        setMarker: function (lng, lat) {
+          state.marker = { lng: Number(lng), lat: Number(lat) };
+          render();
+        }
+      };
+    }
+
+    function submitImageField(labelText, key) {
+      var preview = el('img', { class: 'dfb-submit-thumb', hidden: true });
+      var input = el('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+      var button = el('button', { class: 'dfb-btn dfb-ghost dfb-btn-sm', type: 'button', text: '选择图片' });
+      button.addEventListener('click', function () { input.click(); });
+      input.addEventListener('change', function () {
+        var file = input.files && input.files[0];
+        if (!file) return;
+        withLoading(function () {
+          return fileToDataURL(file).then(function (dataUrl) {
+            return request('machine.submit.upload', { method: 'POST', body: { data: dataUrl } });
+          });
+        }, '正在上传图片…').then(function (data) {
+          submitImages[key] = data.url;
+          preview.src = data.url;
+          preview.hidden = false;
+          toast('图片已上传', 'ok');
+        }).catch(function (error) {
+          toast(error.message, 'err');
+        }).then(function () { input.value = ''; });
+      });
+      return el('div', { class: 'dfb-submit-image' }, [
+        el('label', { text: labelText }),
+        el('div', { class: 'dfb-actions' }, [button, input]),
+        preview
+      ]);
+    }
+
+    function buildSubmitCard() {
+      if (!LOGGED_IN) {
+        return card('新增机台', '登录后可以把自己发现的舞立方机台补充到地图里。', [
+          alertBox('info', '请先登录账号，再添加机台。')
+        ]);
+      }
+      var section = el('div', { class: 'dfb-submit', hidden: true });
+      var toggle = el('button', {
+        class: 'dfb-btn dfb-ghost dfb-btn-sm',
+        type: 'button',
+        text: '展开新增机台表单'
+      });
+      var searchInput = el('input', { type: 'text', placeholder: '输入商圈 / 地址，例如：广州体育西路', autocomplete: 'off' });
+      var searchBtn = el('button', { class: 'dfb-btn dfb-ghost dfb-btn-sm', type: 'button', text: '地图定位' });
+      var locateBtn = el('button', { class: 'dfb-btn dfb-ghost dfb-btn-sm', type: 'button', text: '我的位置' });
+      var areaText = el('span', { class: 'dfb-meta', text: '所在地区：-（在地图上点选后自动识别）' });
+      var provinceSelect = el('select', { class: 'dfb-input' });
+      var citySelect = el('select', { class: 'dfb-input' });
+      var districtSelect = el('select', { class: 'dfb-input' });
+      var coordsText = el('span', { class: 'dfb-meta', text: '经纬度：-（在地图上点选）' });
+      var placeInput = el('input', { type: 'text', placeholder: '店铺名称，例如：星城电玩（天河店）', autocomplete: 'off', maxlength: '40' });
+      var addressInput = el('input', { type: 'text', placeholder: '详细位置，例如：体育西路 1 号 3 楼', autocomplete: 'off', maxlength: '120' });
+      var showCheck = el('input', { type: 'checkbox' });
+      var submitBtn = el('button', { class: 'dfb-btn', type: 'button', text: '提交审核' });
+      var geoState = { province: '', city: '', district: '' };
+      var pendingGeo = 0;
+      var geoWarned = false;
+      var provincesLoaded = false;
+
+      function resetSelect(select, placeholder) {
+        select.innerHTML = '';
+        select.appendChild(el('option', { value: '', text: placeholder }));
+      }
+      function fillSelect(select, placeholder, names) {
+        resetSelect(select, placeholder);
+        (names || []).forEach(function (name) {
+          if (!name) return;
+          select.appendChild(el('option', { value: name, text: name }));
+        });
+      }
+      function hasOption(select, value) {
+        if (!value) return false;
+        var children = select.children || [];
+        for (var i = 0; i < children.length; i++) {
+          if (children[i].value === value) return true;
+        }
+        return false;
+      }
+      function ensureOption(select, value, text) {
+        if (!value || hasOption(select, value)) return;
+        select.appendChild(el('option', { value: value, text: text || value }));
+      }
+      function updateAreaText() {
+        var bits = [geoState.province, geoState.city, geoState.district].filter(Boolean);
+        areaText.textContent = '所在地区：' + (bits.length ? bits.join(' ') : '-');
+      }
+
+      resetSelect(provinceSelect, '请选择省份');
+      resetSelect(citySelect, '请选择城市');
+      resetSelect(districtSelect, '请选择区县');
+
+      function loadProvinces() {
+        if (provincesLoaded) return Promise.resolve();
+        return request('machine.regions').then(function (data) {
+          var current = provinceSelect.value;
+          fillSelect(provinceSelect, '请选择省份', data.provinces || []);
+          if (current) {
+            ensureOption(provinceSelect, current);
+            provinceSelect.value = current;
+          }
+          provincesLoaded = true;
+        }).catch(function (error) { toast(error.message, 'err'); });
+      }
+
+      function loadCities(province) {
+        resetSelect(citySelect, '请选择城市');
+        resetSelect(districtSelect, '请选择区县');
+        geoState.city = '';
+        geoState.district = '';
+        if (!province) return Promise.resolve(null);
+        return request('machine.regions', { params: { province: province } }).then(function (data) {
+          if (data && data.municipality) {
+            citySelect.innerHTML = '';
+            citySelect.appendChild(el('option', { value: '市辖区', text: '市辖区' }));
+            citySelect.value = '市辖区';
+            geoState.city = '市辖区';
+          } else {
+            fillSelect(citySelect, '请选择城市', (data && data.cities) || []);
+          }
+          updateAreaText();
+          return data;
+        }).catch(function (error) {
+          toast(error.message, 'err');
+          return null;
+        });
+      }
+
+      function loadDistricts(province, city) {
+        resetSelect(districtSelect, '请选择区县');
+        geoState.district = '';
+        if (!province || !city) return Promise.resolve([]);
+        return request('machine.regions', { params: { province: province, city: city } }).then(function (data) {
+          fillSelect(districtSelect, '请选择区县', (data && data.districts) || []);
+          return (data && data.districts) || [];
+        }).catch(function (error) {
+          toast(error.message, 'err');
+          return [];
+        });
+      }
+
+      function syncFromGeo(geo) {
+        var province = geo.province || '';
+        if (!province) return;
+        ensureOption(provinceSelect, province);
+        provinceSelect.value = province;
+        geoState.province = province;
+        loadCities(province).then(function () {
+          var city = geo.city || '';
+          if (citySelect.value !== '市辖区' && city) {
+            ensureOption(citySelect, city);
+            citySelect.value = city;
+            geoState.city = city;
+          }
+          var cityValue = geoState.city || city;
+          if (!cityValue) {
+            updateAreaText();
+            return null;
+          }
+          return loadDistricts(province, cityValue).then(function () {
+            var district = geo.district || '';
+            if (district) {
+              ensureOption(districtSelect, district);
+              districtSelect.value = district;
+              geoState.district = district;
+            }
+            updateAreaText();
+          });
+        }).catch(function () {});
+      }
+
+      addressInput.addEventListener('input', function () { submitAddressTouched = true; });
+      provinceSelect.addEventListener('change', function () {
+        geoState.province = provinceSelect.value;
+        geoState.city = '';
+        geoState.district = '';
+        loadCities(provinceSelect.value).then(function (data) {
+          if (data && data.municipality) {
+            loadDistricts(provinceSelect.value, '市辖区');
+          }
+          updateAreaText();
+        });
+      });
+      citySelect.addEventListener('change', function () {
+        geoState.city = citySelect.value;
+        geoState.district = '';
+        loadDistricts(provinceSelect.value, citySelect.value).then(updateAreaText);
+      });
+      districtSelect.addEventListener('change', function () {
+        geoState.district = districtSelect.value;
+        updateAreaText();
+      });
+
+      function applyGeo(geo) {
+        if (!geo || geo.ok === false) return;
+        syncFromGeo(geo);
+        if (!submitAddressTouched && geo.address) addressInput.value = geo.address;
+        if (geo.location) coordsText.textContent = '经纬度：' + geo.location;
+      }
+
+      function lookupLocation(lng, lat) {
+        submitPoint = { lng: Number(lng), lat: Number(lat) };
+        coordsText.textContent = '经纬度：' + Number(lng).toFixed(6) + ',' + Number(lat).toFixed(6);
+        var seq = ++pendingGeo;
+        request('machine.geo', { params: { location: Number(lng).toFixed(6) + ',' + Number(lat).toFixed(6) } })
+          .then(function (geo) {
+            if (seq === pendingGeo) applyGeo(geo);
+          })
+          .catch(function (error) {
+            if (!geoWarned) {
+              geoWarned = true;
+              toast((error && error.message ? error.message : '未能自动识别区县') + '，可在表单里手动选择省 / 市 / 区。', 'warn');
+            }
+          });
+      }
+
+      var mapPicker = buildMapPicker(function (lng, lat) {
+        lookupLocation(lng, lat);
+      });
+
+      searchBtn.addEventListener('click', function () {
+        var keyword = searchInput.value.trim();
+        if (!keyword) { toast('请先输入要定位的地点', 'warn'); return; }
+        withLoading(function () {
+          return request('machine.geo', { params: { address: keyword } });
+        }, '正在定位…').then(function (geo) {
+          mapPicker.setView(geo.longitude, geo.latitude, 15);
+          mapPicker.setMarker(geo.longitude, geo.latitude);
+          submitPoint = { lng: geo.longitude, lat: geo.latitude };
+          applyGeo(geo);
+        }).catch(function (error) { toast(error.message, 'err'); });
+      });
+
+      locateBtn.addEventListener('click', function () {
+        if (!navigator.geolocation) { toast('当前浏览器不支持定位', 'warn'); return; }
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          mapPicker.setView(pos.coords.longitude, pos.coords.latitude, 16);
+          mapPicker.setMarker(pos.coords.longitude, pos.coords.latitude);
+          lookupLocation(pos.coords.longitude, pos.coords.latitude);
+        }, function () {
+          toast('定位失败，请在地图上手动选点', 'warn');
+        }, { timeout: 8000 });
+      });
+
+      toggle.addEventListener('click', function () {
+        section.hidden = !section.hidden;
+        toggle.textContent = section.hidden ? '展开新增机台表单' : '收起新增机台表单';
+        if (!section.hidden) {
+          setTimeout(mapPicker.refresh, 30);
+          loadProvinces();
+        }
+      });
+
+      submitBtn.addEventListener('click', function () {
+        var placeName = placeInput.value.trim();
+        var province = provinceSelect.value.trim();
+        var city = citySelect.value.trim();
+        var district = districtSelect.value.trim();
+        var address = addressInput.value.trim();
+        if (!submitPoint) { toast('请先在地图上点选机台位置', 'warn'); return; }
+        if (!province) { toast('请选择省份', 'warn'); return; }
+        if (!city) { toast('请选择城市', 'warn'); return; }
+        if (!district) { toast('请选择区县', 'warn'); return; }
+        if (!placeName) { toast('请填写店铺名称', 'warn'); return; }
+        if (!address) { toast('请填写详细位置', 'warn'); return; }
+        if (!submitImages.front) { toast('请上传店铺门头图', 'warn'); return; }
+        if (!submitImages.machine) { toast('请上传机台图', 'warn'); return; }
+        withLoading(function () {
+          return request('machine.submit', {
+            method: 'POST',
+            body: {
+              placeName: placeName,
+              province: province,
+              city: city,
+              district: district,
+              address: address,
+              latitude: submitPoint.lat,
+              longitude: submitPoint.lng,
+              frontImage: submitImages.front,
+              machineImage: submitImages.machine,
+              show: showCheck.checked
+            }
+          });
+        }, '正在提交新增机台…').then(function () {
+          toast('已提交，等待管理员审核', 'ok');
+          placeInput.value = '';
+          addressInput.value = '';
+          resetSelect(provinceSelect, '请选择省份');
+          resetSelect(citySelect, '请选择城市');
+          resetSelect(districtSelect, '请选择区县');
+          geoState = { province: '', city: '', district: '' };
+          showCheck.checked = false;
+          submitAddressTouched = false;
+          submitImages = { front: '', machine: '' };
+          submitPoint = null;
+          coordsText.textContent = '经纬度：-（在地图上点选）';
+          areaText.textContent = '所在地区：-（在地图上点选后自动识别）';
+          var thumbs = section.querySelectorAll('.dfb-submit-thumb');
+          Array.prototype.forEach.call(thumbs, function (img) { img.hidden = true; img.removeAttribute('src'); });
+          if (mySubmissions) mySubmissions.load();
+        }).catch(function (error) { toast(error.message, 'err'); });
+      });
+
+      section.appendChild(el('div', { class: 'dfb-submit-map-tools' }, [searchInput, searchBtn, locateBtn]));
+      section.appendChild(mapPicker.el);
+      section.appendChild(el('div', { class: 'dfb-submit-geo' }, [areaText, coordsText]));
+      section.appendChild(el('div', { class: 'dfb-field-row' }, [
+        field('省份（必填）', provinceSelect),
+        field('城市（必填）', citySelect),
+        field('区县（必填）', districtSelect)
+      ]));
+      section.appendChild(el('div', { class: 'dfb-field' }, [el('label', { text: '店铺名称（必填）' }), placeInput]));
+      section.appendChild(el('div', { class: 'dfb-field' }, [el('label', { text: '详细位置（必填）' }), addressInput]));
+      section.appendChild(el('div', { class: 'dfb-submit-images' }, [
+        submitImageField('店铺门头图（必填）', 'front'),
+        submitImageField('机台图（必填）', 'machine')
+      ]));
+      section.appendChild(el('label', { class: 'dfb-submit-show' }, [showCheck, el('span', { text: '这是一台秀机' })]));
+      section.appendChild(el('div', { class: 'dfb-actions', style: 'margin-top:12px' }, [submitBtn]));
+      section.appendChild(el('p', {
+        class: 'dfb-meta',
+        text: '提交后需要管理员审核，通过后会出现在「查找机台」的结果里。也可以先在这里填写，管理员会核对照片与位置。'
+      }));
+
+      return card('新增机台', '发现新的舞立方机台？在地图上点选位置、填写店铺信息并上传照片，提交后由管理员审核。', [
+        toggle,
+        spacer(10),
+        section
+      ]);
+    }
+
+    function buildMySubmissionsCard() {
+      var holder = el('div');
+      var wrap = card('我的机台投稿', '查看自己提交的新增机台审核进度。', [holder]);
+      function render(items) {
+        holder.innerHTML = '';
+        if (!items.length) {
+          holder.appendChild(el('div', { class: 'dfb-empty', text: '还没有提交过机台。' }));
+          return;
+        }
+        var list = el('div', { class: 'dfb-submit-list' });
+        items.forEach(function (item) {
+          var statusText = item.status === 'approved' ? '已通过' : (item.status === 'rejected' ? '已驳回' : '待审核');
+          var statusClass = item.status === 'approved' ? 'ok' : (item.status === 'rejected' ? 'err' : 'pending');
+          var row = el('div', { class: 'dfb-submit-item' }, [
+            el('div', { class: 'dfb-submit-item-main' }, [
+              el('strong', { text: item.placeName || '未命名店铺' }),
+              el('span', { class: 'dfb-badge dfb-submit-badge ' + statusClass, text: statusText }),
+              el('div', { class: 'dfb-meta', text: [item.province, item.city, item.district, item.address].filter(Boolean).join(' ') }),
+              el('div', { class: 'dfb-meta', text: '提交于 ' + (item.createdAt ? new Date(item.createdAt * 1000).toLocaleString() : '-') +
+                (item.show ? ' · 秀机' : '') + (item.status === 'rejected' && item.reason ? ' · 驳回理由：' + item.reason : '') })
+            ]),
+            el('div', { class: 'dfb-submit-item-photos' }, [
+              item.frontImage ? el('img', { src: item.frontImage, loading: 'lazy', onclick: function () { window.open(item.frontImage, '_blank'); } }) : null,
+              item.machineImage ? el('img', { src: item.machineImage, loading: 'lazy', onclick: function () { window.open(item.machineImage, '_blank'); } }) : null
+            ])
+          ]);
+          list.appendChild(row);
+        });
+        holder.appendChild(list);
+      }
+      function load() {
+        if (!LOGGED_IN) return Promise.resolve();
+        return request('machine.submit.mine').then(function (data) {
+          render(data.items || []);
+        }).catch(function (error) {
+          holder.innerHTML = '';
+          holder.appendChild(alertBox('err', error.message));
+        });
+      }
+      return { card: wrap, load: load };
+    }
+
+    var mySubmissions = LOGGED_IN ? buildMySubmissionsCard() : null;
+
+    function renderAdminSubmissions(host, submissions) {
+      if (!submissions || !submissions.length) return;
+      var body = el('div');
+      submissions.forEach(function (item) {
+        var row = el('div', { class: 'dfb-submission-review' }, [
+          el('div', { class: 'dfb-submission-review-main' }, [
+            el('strong', { text: item.placeName || '未命名店铺' }),
+            item.show ? el('span', { class: 'dfb-badge show', text: '⭐ 秀' }) : null,
+            el('div', { class: 'dfb-meta', text: [item.province, item.city, item.district, item.address].filter(Boolean).join(' ') }),
+            el('div', { class: 'dfb-meta', text: '经纬度 ' + Number(item.longitude).toFixed(6) + ',' + Number(item.latitude).toFixed(6) +
+              ' · ' + (item.userName || '用户') + ' · ' + (item.createdAt ? new Date(item.createdAt * 1000).toLocaleString() : '') })
+          ]),
+          el('div', { class: 'dfb-submission-review-photos' }, [
+            item.frontImage ? el('img', { src: item.frontImage, loading: 'lazy', onclick: function () { window.open(item.frontImage, '_blank'); } }) : null,
+            item.machineImage ? el('img', { src: item.machineImage, loading: 'lazy', onclick: function () { window.open(item.machineImage, '_blank'); } }) : null
+          ]),
+          el('div', { class: 'dfb-actions' }, [
+            el('button', {
+              class: 'dfb-btn dfb-btn-sm', type: 'button', text: '通过',
+              onclick: function () {
+                withLoading(function () {
+                  return request('admin.machine.submission.review', { method: 'POST', body: { id: item.id, action: 'approve' } });
+                }, '正在通过投稿…').then(function () {
+                  toast('已通过，机台已加入本地列表', 'ok');
+                  if (lastRegion) search(lastRegion); else loadAdminPending();
+                  if (mySubmissions) mySubmissions.load();
+                }).catch(function (error) { toast(error.message, 'err'); });
+              }
+            }),
+            el('button', {
+              class: 'dfb-btn dfb-ghost dfb-btn-sm', type: 'button', text: '驳回',
+              onclick: function () {
+                var reason = window.prompt('请填写驳回理由（可留空）：', '');
+                if (reason === null) return;
+                withLoading(function () {
+                  return request('admin.machine.submission.review', { method: 'POST', body: { id: item.id, action: 'reject', reason: reason } });
+                }, '正在驳回投稿…').then(function () {
+                  toast('已驳回投稿', 'ok');
+                  if (lastRegion) search(lastRegion); else loadAdminPending();
+                }).catch(function (error) { toast(error.message, 'err'); });
+              }
+            })
+          ])
+        ]);
+        body.appendChild(row);
+      });
+      host.appendChild(card('新增机台审核（' + submissions.length + '）', '普通用户提交的机台，通过后会出现在查找结果中。', [body]));
+    }
+
     function loadAdminPending() {
       if (!isAdminUser() || !CFG.admin || !CFG.admin.unlocked) return;
       var holder = el('div');
@@ -1954,6 +2535,9 @@
           body.appendChild(row);
         });
         holder.appendChild(card('场地排除审核（' + pending.length + '）', '普通用户提交的排除申请，通过后会移入排除列表。', [body]));
+      }).catch(function () {});
+      request('admin.machine.submissions').then(function (data) {
+        renderAdminSubmissions(holder, data.pending || []);
       }).catch(function () {});
     }
 
@@ -2200,7 +2784,9 @@
         el('div', { class: 'dfb-machine-name' }, [
           item.show ? el('span', { class: 'dfb-badge show', text: '⭐ 秀' }) : null,
           item.placeName || '未命名店铺',
-          el('span', { class: 'dfb-badge ' + (item.online ? 'on' : 'off'), text: item.online ? '🔵 在线' : '🔴 离线' })
+          item.local
+            ? el('span', { class: 'dfb-badge local', text: '本地投稿' })
+            : el('span', { class: 'dfb-badge ' + (item.online ? 'on' : 'off'), text: item.online ? '🔵 在线' : '🔴 离线' })
         ]),
         el('div', { class: 'dfb-machine-addr', text: item.address || '地址未知' }),
         el('div', { class: 'dfb-machine-extra' }, [
@@ -2246,6 +2832,15 @@
       spacer(14),
       result
     ]));
+
+    panel.appendChild(spacer(16));
+    panel.appendChild(buildSubmitCard());
+    if (mySubmissions) {
+      panel.appendChild(spacer(16));
+      panel.appendChild(mySubmissions.card);
+      mySubmissions.load();
+    }
+
     loadAdminPending();
   }
 

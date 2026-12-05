@@ -877,6 +877,10 @@ function dfb_data_user_info($account, $token, $targetId = 0) {
 	$profile = $isSelf ? dfb_fetch_self_profile($token) : dfb_fetch_profile_by_id($token, $targetId);
 	if($isSelf) {
 		$profile['userId'] = $profile['userId'] ? $profile['userId'] : $selfId;
+		if($profile['status'] === 'ok') {
+			/* 用实时昵称刷新 token 缓存，避免侧边栏「当前用户」显示旧名字 */
+			$token = dfb_token_sync_name($account, $token, $profile);
+		}
 	}
 
 	$extra = null;

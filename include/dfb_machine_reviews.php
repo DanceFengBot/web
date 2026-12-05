@@ -44,13 +44,18 @@ function dfb_machine_review_absolute_url($relative) {
 }
 
 /**
- * 保存 base64 评价照片，压缩为 JPEG。
+ * 保存 base64 图片，压缩为 JPEG。
  *
- * @param string $dataURL
+ * 默认用于评价照片；机台投稿传入自定义目录 / 前缀即可复用同一套压缩逻辑。
+ *
+ * @param string      $dataURL
+ * @param string|null $dir         目标目录（null 表示评价图片目录）
+ * @param string      $prefix      文件名前缀
+ * @param string      $relativeDir 相对站点根目录的路径（用于拼绝对地址）
  * @return string 图片绝对地址
  * @throws DfbError
  */
-function dfb_machine_review_save_image($dataURL) {
+function dfb_machine_review_save_image($dataURL, $dir = null, $prefix = 'review_', $relativeDir = 'assets/machine_reviews/') {
 	$dataURL = trim((string)$dataURL);
 	if($dataURL === '') {
 		throw new DfbError('图片内容为空。', 400);
@@ -104,14 +109,18 @@ function dfb_machine_review_save_image($dataURL) {
 	imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
 	imagedestroy($src);
 
-	$name = 'review_'.date('YmdHis').'_'.dfb_random_hex(6).'.jpg';
-	$path = dfb_machine_review_images_dir().$name;
+	$name = $prefix.date('YmdHis').'_'.dfb_random_hex(6).'.jpg';
+	$targetDir = $dir === null ? dfb_machine_review_images_dir() : rtrim((string)$dir, '/\\').'/';
+	if(!is_dir($targetDir)) {
+		@mkdir($targetDir, 0755, true);
+	}
+	$path = $targetDir.$name;
 	if(!@imagejpeg($dst, $path, 82)) {
 		imagedestroy($dst);
 		throw new DfbError('图片保存失败，请稍后重试。', 500);
 	}
 	imagedestroy($dst);
-	return dfb_machine_review_absolute_url('assets/machine_reviews/'.$name);
+	return dfb_machine_review_absolute_url($relativeDir.$name);
 }
 
 function dfb_machine_reviews_clean_images($images) {

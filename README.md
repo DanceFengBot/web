@@ -36,6 +36,8 @@
 - 管理员可以直接排除 / 恢复场地，也可以审核通过 / 驳回申请
 - 已排除场地折叠到列表底部的「排除列表」，并显示排除理由
 - 支持显示 / 隐藏机台照片
+- 登录用户可以手动添加机台：地图选点（自动获取经纬度）、省 / 市 / 区三级选择框（直辖市为「市辖区」，例如 北京市 / 市辖区 / 朝阳区）、填写店铺名称与详细位置、上传门头图与机台图、标记秀机，提交后由管理员审核；通过后会合并进查找结果
+- 「我的机台投稿」显示每条投稿的审核状态与驳回理由
 
 ### 站点与互动
 
@@ -113,6 +115,7 @@ PHP 进程需要对以下目录有写权限：
 ```text
 data/
 assets/machine_reviews/
+assets/machine_submissions/
 data/image_cache/
 data/ratio_image_cache/
 ```
@@ -216,7 +219,7 @@ https://your-domain/
 | --- | --- | --- |
 | `dfb_timeout` | 接口超时秒数 | `20` |
 | `dfb_ratio_cache_ttl` | 战力数据缓存秒数，0 为不缓存 | `45` |
-| `dfb_gaode_key` | 高德地图 Web 服务 Key，查找机台需要 | 空 |
+| `dfb_gaode_key` | 高德地图 Web 服务 Key，查找机台 / 新增机台地图选点需要 | 空 |
 
 ### 图片缓存
 
@@ -291,6 +294,7 @@ web/
 │   ├── dfb_changelog.php         更新日志
 │   ├── dfb_machine_reviews.php   场地评价与评价图片
 │   ├── dfb_machine_exclusions.php 场地排除申请 / 审核
+│   ├── dfb_machine_submissions.php 用户新增机台投稿 / 审核
 │   ├── dfb_ratio_image.php       战力图片、图片缓存、字体、素材
 │   ├── dfb_user_image.php        个人信息图片
 │   └── dfb_level_image.php       分数列表图片
@@ -357,8 +361,11 @@ IIS 部署时请确认 `data/` 下的 `web.config` / 请求过滤规则生效。
 | `data/messages.php` | 留言板 |
 | `data/machine_reviews.php` | 场地评价与评价图片 URL |
 | `data/machine_exclusions.php` | 场地排除申请 / 审核记录 |
+| `data/machine_submissions.php` | 用户新增机台投稿（pending / approved / rejected） |
 | `data/admin.php` | 后台密码哈希 |
 | `data/ratio_cache.php` | 战力数据短缓存 |
+| `data/gaode_divisions.php` | 省 / 市 / 区三级行政数据缓存（7 天） |
+| `data/gaode_districts.php` | 城市区县列表缓存（7 天） |
 | `data/covers.php` | 封面索引缓存 |
 | `data/cover_overrides.json` | 封面补充表（手填，优先级最高） |
 | `data/image_cache/` | 成品图短缓存 |
@@ -388,6 +395,7 @@ data/site.php
 data/messages.php
 data/machine_reviews.php
 data/machine_exclusions.php
+data/machine_submissions.php
 data/admin.php
 config.php
 ```
@@ -512,6 +520,11 @@ machine.review.list
 machine.review.post
 machine.review.upload
 machine.exclude.request
+machine.geo
+machine.regions
+machine.submit
+machine.submit.upload
+machine.submit.mine
 ```
 
 #### 兑换与 Token
@@ -565,6 +578,8 @@ admin.machine.review.delete
 admin.machine.exclusions
 admin.machine.exclude.review
 admin.machine.exclude.set
+admin.machine.submissions
+admin.machine.submission.review
 admin.token.set
 admin.tokens.save
 admin.tokens.load
@@ -640,6 +655,8 @@ data/image_cache/*
 data/ratio_image_cache/*
 data/ratio_cache.php
 data/covers.php
+data/gaode_divisions.php
+data/gaode_districts.php
 ```
 
 删除后下一次访问会重新生成。`data/cover_overrides.json` 是手写的补充表，不属于缓存，删除 `data/covers.php` 不会影响它。
@@ -654,7 +671,8 @@ data/covers.php
 - 后台密码使用带随机盐的哈希；
 - 后台连续错误锁定；
 - 登录凭证保存在服务端；
-- 上传评价图片仅接受 JPEG / PNG，服务端 GD 压缩并限制尺寸；
+- 上传评价 / 机台投稿图片仅接受 JPEG / PNG，服务端 GD 压缩并限制尺寸；
+- 机台投稿需要登录，且单个用户最多同时保留 5 份待审核投稿；
 - 图片接口不返回本地文件路径；
 - 站点关闭时非管理员只能访问公告、登录和退出；
 - CORS 默认关闭，按需配置白名单；
@@ -669,6 +687,10 @@ data/covers.php
 ```
 
 该目录只应放置 APK 等公开文件，不要放置配置、日志、Token 或用户数据。
+
+### 关于图片上传目录
+
+`assets/machine_reviews/`（评价照片）和 `assets/machine_submissions/`（机台投稿照片）都是公开静态图片目录，只允许写入服务端生成的 `.jpg`，并通过 `.htaccess` 禁止执行 PHP。不要在其中放置其它文件。
 
 ---
 
@@ -725,11 +747,12 @@ App 的 APK 下载地址由 `app-update.json` 和 `download/` 目录共同维护
 - [ ] GD FreeType、PNG、JPEG 可用
 - [ ] `data/` 可写且禁止 Web 直接访问
 - [ ] `assets/machine_reviews/` 可写
+- [ ] `assets/machine_submissions/` 可写
 - [ ] `data/image_cache/` 可写
 - [ ] `data/ratio_image_cache/` 可写
 - [ ] `config.php` 中 `site_name`、`timezone` 正确
 - [ ] `admin_user_ids` 已配置
-- [ ] `dfb_gaode_key` 已配置（需要查找机台时）
+- [ ] `dfb_gaode_key` 已配置（需要查找 / 添加机台时）
 - [ ] `debug => false`
 - [ ] 后台密码已设置
 - [ ] HTTPS 已启用
@@ -759,6 +782,15 @@ App 的 APK 下载地址由 `app-update.json` 和 `download/` 目录共同维护
 - 背景图是否完整；
 - `data/image_cache/` 是否可写；
 - PHP 错误日志。
+
+### 上传图片提示「图片内容为空」
+
+这是服务器没有收到请求体导致的，不是图片本身的问题：
+
+- PHP 的临时目录不可写时（IIS 下常见），`application/json` 请求体会被 PHP 直接丢弃；把 `php.ini` 的 `sys_temp_dir` / `upload_tmp_dir` 指向站点可写目录（例如 `C:\inetpub\wwwroot\data\php_tmp`），并确保应用程序池账号有写权限；
+- 确认 `post_max_size` 大于上传图片 base64 后的大小（默认 8M 通常够用）；
+- 修改 `php.ini` 后需要回收 IIS 应用程序池 / 重启 PHP 进程才生效；
+- 前端会先把图片压缩到最长边 1600px 的 JPEG（通常小于 2MB）再上传。
 
 ### 图片生成很慢
 

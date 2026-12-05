@@ -1361,6 +1361,164 @@
   .dfb-root .dfb-team-member { padding: 11px 10px; }
 }
 
+/* ------------------------------------------------------ 新增机台投稿 */
+.dfb-root .dfb-submit-map-tools {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.dfb-root .dfb-submit-map-tools input { flex: 1 1 220px; min-width: 0; }
+.dfb-root .dfb-map {
+  position: relative;
+  height: 300px;
+  margin-top: 10px;
+  border: 1px solid #ebe3f3;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #eef1f5;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.dfb-root .dfb-map-tiles { position: absolute; inset: 0; }
+.dfb-root .dfb-map-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  pointer-events: none;
+}
+.dfb-root .dfb-map-marker {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -18px 0 0 -9px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  background: #ff4d6d;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
+.dfb-root .dfb-map-zoom {
+  position: absolute;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid #e2d9ec;
+  background: #fff;
+  color: #5b4a6b;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+}
+.dfb-root .dfb-map-zoom:first-of-type { top: 10px; }
+.dfb-root .dfb-map-zoom:last-of-type { top: 50px; }
+.dfb-root .dfb-map-hint {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .86);
+  color: #6b5a7a;
+  font-size: 11px;
+  pointer-events: none;
+}
+.dfb-root .dfb-submit-geo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 8px 0 4px;
+}
+.dfb-root .dfb-submit-images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+.dfb-root .dfb-submit-image {
+  padding: 10px;
+  border: 1px dashed #e3d8ee;
+  border-radius: 10px;
+  background: #fbf9fd;
+}
+.dfb-root .dfb-submit-image label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--dfb-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dfb-root .dfb-submit-thumb {
+  display: block;
+  width: 100%;
+  max-height: 140px;
+  margin-top: 8px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.dfb-root .dfb-submit-show {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  color: var(--dfb-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.dfb-root .dfb-submit-list { display: flex; flex-direction: column; gap: 10px; }
+.dfb-root .dfb-submit-item,
+.dfb-root .dfb-submission-review {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid #f0eaf5;
+  border-radius: 12px;
+  background: #fff;
+}
+.dfb-root .dfb-submit-item-main,
+.dfb-root .dfb-submission-review-main { flex: 1 1 auto; min-width: 0; }
+.dfb-root .dfb-submit-item-main strong,
+.dfb-root .dfb-submission-review-main strong {
+  display: inline-block;
+  margin-right: 6px;
+  color: var(--dfb-text);
+  font-size: 13.5px;
+  word-break: break-word;
+}
+.dfb-root .dfb-submit-item-photos,
+.dfb-root .dfb-submission-review-photos {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.dfb-root .dfb-submit-item-photos img,
+.dfb-root .dfb-submission-review-photos img {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid #eee6f4;
+  cursor: pointer;
+}
+.dfb-root .dfb-submission-review { flex-wrap: wrap; }
+.dfb-root .dfb-submission-review .dfb-actions { margin-left: auto; }
+.dfb-root .dfb-submit-badge.pending { background: #fff6e3; color: #a16207; }
+.dfb-root .dfb-submit-badge.ok { background: #e7f7ee; color: #15803d; }
+.dfb-root .dfb-submit-badge.err { background: #fdecef; color: #b91c1c; }
+.dfb-root .dfb-badge.local { background: #eef2ff; color: #4f46e5; }
+@media (max-width: 560px) {
+  .dfb-root .dfb-map { height: 240px; }
+  .dfb-root .dfb-submit-images { grid-template-columns: 1fr; }
+  .dfb-root .dfb-submit-item,
+  .dfb-root .dfb-submission-review { flex-wrap: wrap; }
+}
+
 /* ------------------------------------------------------------ 留言板 */
 .dfb-root .dfb-messages { display: flex; flex-direction: column; gap: 10px; }
 .dfb-root .dfb-message {
@@ -1584,6 +1742,14 @@ body.dfb-dark .dfb-page-foot { color: #8f879e; }
 }
 .dfb-root.dfb-dark .dfb-team-member:nth-child(even),
 .dfb-root.dfb-dark .dfb-message:nth-child(even) { background: #221d2e !important; }
+.dfb-root.dfb-dark .dfb-submit-image,
+.dfb-root.dfb-dark .dfb-submit-item,
+.dfb-root.dfb-dark .dfb-submission-review {
+  background: #221d2e !important;
+  border-color: #3b3249 !important;
+}
+.dfb-root.dfb-dark .dfb-map-hint { background: rgba(34, 29, 46, .88) !important; color: #cfc4dd !important; }
+.dfb-root.dfb-dark .dfb-map-zoom { background: #2a2437 !important; border-color: #453a57 !important; color: #d8cfe4 !important; }
 .dfb-root.dfb-dark .dfb-team-me-role,
 .dfb-root.dfb-dark .dfb-team-badge,
 .dfb-root.dfb-dark .dfb-team-role,

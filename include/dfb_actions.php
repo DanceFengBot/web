@@ -210,6 +210,44 @@ function dfb_action_map() {
 			'body'    => array('data'),
 			'handler' => 'dfb_act_machine_review_upload',
 		),
+		'machine.geo' => array(
+			'method'  => 'GET',
+			'feature' => 'query',
+			'query'   => array('address', 'location'),
+			'body'    => array(),
+			'handler' => 'dfb_act_machine_geo',
+		),
+		'machine.regions' => array(
+			'method'  => 'GET',
+			'feature' => 'query',
+			'query'   => array('province', 'city'),
+			'body'    => array(),
+			'handler' => 'dfb_act_machine_regions',
+		),
+		'machine.submit.upload' => array(
+			'method'  => 'POST',
+			'feature' => 'query',
+			'query'   => array(),
+			'body'    => array('data'),
+			'handler' => 'dfb_act_machine_submit_upload',
+		),
+		'machine.submit' => array(
+			'method'  => 'POST',
+			'feature' => 'query',
+			'query'   => array(),
+			'body'    => array(
+				'placeName', 'province', 'city', 'district', 'address',
+				'latitude', 'longitude', 'frontImage', 'machineImage', 'show',
+			),
+			'handler' => 'dfb_act_machine_submit',
+		),
+		'machine.submit.mine' => array(
+			'method'  => 'GET',
+			'feature' => 'query',
+			'query'   => array(),
+			'body'    => array(),
+			'handler' => 'dfb_act_machine_submit_mine',
+		),
 		'machine.exclude.request' => array(
 			'method'  => 'POST',
 			'feature' => 'query',
@@ -381,6 +419,22 @@ function dfb_action_map() {
 			'body'       => array('terminalId', 'excluded', 'reason', 'placeName', 'address'),
 			'handler'    => 'dfb_act_admin_machine_exclude_set',
 		),
+		'admin.machine.submissions' => array(
+			'method'     => 'GET',
+			'feature'    => 'admin',
+			'admin_only' => true,
+			'query'      => array(),
+			'body'       => array(),
+			'handler'    => 'dfb_act_admin_machine_submissions',
+		),
+		'admin.machine.submission.review' => array(
+			'method'     => 'POST',
+			'feature'    => 'admin',
+			'admin_only' => true,
+			'query'      => array(),
+			'body'       => array('id', 'action', 'reason'),
+			'handler'    => 'dfb_act_admin_machine_submission_review',
+		),
 		'admin.token.set' => array(
 			'method'     => 'POST',
 			'feature'    => 'admin',
@@ -455,20 +509,15 @@ function dfb_act_state($input, $account) {
 	$userName = '';
 	if($token) {
 		$userName = isset($token['userName']) ? trim((string)$token['userName']) : '';
-		/* 首次登录后补取一次舞立方昵称，并缓存进 token，避免每次刷新都请求上游 */
-		if($userName === '' && !empty($token['userId'])) {
+		/* 昵称缓存 6 小时过期：登录时缓存的昵称可能在用户改名后变旧，
+		   过期后重新取一次 GetInfo，保证侧边栏与个人信息页显示一致 */
+		$nameTtl = 6 * 3600;
+		$nameStale = empty($token['nameUpdated']) || (time() - intval($token['nameUpdated'])) > $nameTtl;
+		if(!empty($token['userId']) && ($userName === '' || $nameStale)) {
 			$profile = dfb_fetch_self_profile($token);
 			if(!empty($profile['userName'])) {
-				$name = dfb_truncate(dfb_plain($profile['userName']), 40);
-				if($name !== '') {
-					$userName = $name;
-					$token['userName'] = $userName;
-					try {
-						dfb_token_set($account, $token);
-					} catch(Exception $e) {
-						/* 缓存失败不影响本次返回，下次再取 */
-					}
-				}
+				$token = dfb_token_sync_name($account, $token, $profile);
+				$userName = isset($token['userName']) ? trim((string)$token['userName']) : '';
 			}
 		}
 	}
@@ -898,6 +947,70 @@ function dfb_act_machine_review_upload($input, $account) {
 }
 
 /**
+ * 地图选点：地址 / 坐标 → 坐标 + 省市区 + 可选区县列表。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_machine_geo($input, $account) {
+	return dfb_machine_geo_lookup($input);
+}
+
+/**
+ * 省 / 市 / 区三级选择框数据。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_machine_regions($input, $account) {
+	return dfb_machine_regions_lookup($input);
+}
+
+/**
+ * 上传新增机台的图片（门头图 / 机台图）。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_machine_submit_upload($input, $account) {
+	dfb_require_token($account);
+	$url = dfb_machine_submission_save_image(isset($input['data']) ? (string)$input['data'] : '');
+	return array('ok' => true, 'url' => $url);
+}
+
+/**
+ * 提交新增机台投稿，等待管理员审核。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_machine_submit($input, $account) {
+	$token = dfb_require_token($account);
+	$item = dfb_machine_submission_add($token, $input);
+	return array('ok' => true, 'message' => '已提交，等待管理员审核。', 'item' => $item);
+}
+
+/**
+ * 当前用户提交过的机台（含审核状态）。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_machine_submit_mine($input, $account) {
+	$token = dfb_require_token($account);
+	$userId = isset($token['userId']) ? intval($token['userId']) : 0;
+	return array(
+		'ok'    => true,
+		'items' => dfb_machine_submissions_mine($userId),
+	);
+}
+
+/**
  * 普通用户提交场地排除申请。
  *
  * @param array  $input
@@ -969,6 +1082,42 @@ function dfb_act_admin_machine_exclude_set($input, $account) {
 		isset($token['userName']) ? (string)$token['userName'] : '管理员'
 	);
 	return array('ok' => true, 'message' => '场地排除状态已更新', 'item' => $item);
+}
+
+/**
+ * 管理员：待审核的新增机台投稿。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_admin_machine_submissions($input, $account) {
+	$pending = dfb_machine_submissions_pending();
+	$all = dfb_machine_submissions_read();
+	return array(
+		'ok'      => true,
+		'pending' => $pending,
+		'total'   => count($pending),
+		'all'     => count($all),
+	);
+}
+
+/**
+ * 管理员审核新增机台投稿。
+ *
+ * @param array  $input
+ * @param string $account
+ * @return array
+ */
+function dfb_act_admin_machine_submission_review($input, $account) {
+	$token = dfb_require_token($account);
+	$item = dfb_machine_submission_review(
+		isset($input['id']) ? (string)$input['id'] : '',
+		isset($input['action']) ? (string)$input['action'] : '',
+		isset($token['userName']) ? (string)$token['userName'] : '管理员',
+		isset($input['reason']) ? (string)$input['reason'] : ''
+	);
+	return array('ok' => true, 'message' => '审核完成', 'item' => $item);
 }
 
 /**
@@ -1127,6 +1276,9 @@ function dfb_act_token_refresh($input, $account) {
 	/* 刷新只换 access/refresh token，缓存过的昵称继续保留 */
 	if(!empty($token['userName'])) {
 		$refreshed['userName'] = $token['userName'];
+	}
+	if(!empty($token['nameUpdated'])) {
+		$refreshed['nameUpdated'] = intval($token['nameUpdated']);
 	}
 	dfb_token_set($account, $refreshed);
 	return dfb_token_payload($refreshed, '#Token已强制刷新#');

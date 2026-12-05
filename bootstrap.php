@@ -30,7 +30,7 @@ if(!defined('DFB_ROOT_DIR')) {
  *   - 接口缓存键、请求舞立方时使用的 User-Agent。
  */
 if(!defined('DFB_VERSION')) {
-	define('DFB_VERSION', '2026.11.26');
+	define('DFB_VERSION', '2026.12.08');
 }
 
 /* 生产环境默认不回显错误：任何 Warning 混进 HTML / JSON 都会破坏页面 */
@@ -46,6 +46,7 @@ require_once DFB_ROOT_DIR.'include/dfb_messages.php';
 require_once DFB_ROOT_DIR.'include/dfb_changelog.php';
 require_once DFB_ROOT_DIR.'include/dfb_machine_reviews.php';
 require_once DFB_ROOT_DIR.'include/dfb_machine_exclusions.php';
+require_once DFB_ROOT_DIR.'include/dfb_machine_submissions.php';
 
 $dfb_boot_config = dfb_config();
 

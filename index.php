@@ -16,9 +16,11 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: SAMEORIGIN');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('X-Robots-Tag: noindex, nofollow');
+/* 上传图片时前端会用 URL.createObjectURL(file) 生成 blob: 地址做压缩预览，
+   所以 img-src 必须放行 blob:。 */
 header(
 	"Content-Security-Policy: default-src 'self'; "
-	."img-src 'self' data: https:; "
+	."img-src 'self' data: blob: https:; "
 	."style-src 'self' 'unsafe-inline'; "
 	."script-src 'self' 'unsafe-inline'; "
 	."connect-src 'self'; "
